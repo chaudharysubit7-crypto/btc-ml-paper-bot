@@ -7,12 +7,13 @@ import lightgbm as lgb
 
 from strategy import (
     SYMBOL, TIMEFRAME, LOOKAHEAD_BARS, FEATURE_COLS,
+    COINSWITCH_EXEC_MODE, get_coinswitch_rt_fee_pct,
     get_exchange, fetch_ohlcv_df, build_features_and_signals,
     calc_sl_tp, simulate_trade_outcome, send_telegram
 )
 
 TRAIN_DAYS = 90        # 90 x 288 = ~25,920 5m candles (~3 months)
-THRESHOLD = 0.52       # 1:2 RR + BE par ML filter cutoff (backtest dekh kar tune karein)
+THRESHOLD = 0.52       # 1:2 RR + BE par ML filter cutoff
 MODEL_DIR = os.getenv("BOT_STORAGE_DIR", ".")
 
 
@@ -65,7 +66,7 @@ def train_one_side(df, side):
     model_path = os.path.join(MODEL_DIR, f"model_{side.lower()}_5m.pkl")
     data = label_side(df, side)
     if len(data) < 40:
-        return f"{side}: skipped (sirf {len(data)} Copy&Match QFL setups mile; MIN_MOVE_USD ya TRAIN_DAYS adjust karein)."
+        return f"{side}: skipped (sirf {len(data)} Copy&Match QFL setups mile; MIN_MOVE_USD ya QFL bounds adjust karein)."
 
     split = int(len(data) * 0.8)  # Strict time-based split (no shuffle)
     train_df, test_df = data.iloc[:split], data.iloc[split:]
@@ -126,11 +127,16 @@ def main():
     df_1h = fetch_ohlcv_df(ex, SYMBOL, "1h", total_candles=TRAIN_DAYS * 24 + 80, limit=300)
     df_4h = fetch_ohlcv_df(ex, SYMBOL, "4h", total_candles=TRAIN_DAYS * 6 + 60, limit=300)
 
+    if len(df) < 300 or len(df_1h) < 50 or len(df_4h) < 20:
+        raise RuntimeError(f"Insufficient candles fetched: 5m={len(df)}, 1h={len(df_1h)}, 4h={len(df_4h)}")
+
     print(f"Downloaded: 5m={len(df)} | 1h={len(df_1h)} | 4h={len(df_4h)}. Features ban rahe hain...")
     full = build_features_and_signals(df, df_1h, df_4h)
 
+    fee_rt_pct = get_coinswitch_rt_fee_pct() * 100.0
     report = "\n".join([
         f"MMC Retrain Report ({SYMBOL} {TIMEFRAME} | Body-to-Body $ Copy)",
+        f"Fee Model: CoinSwitch PRO BTC Futures ({COINSWITCH_EXEC_MODE}, RT={fee_rt_pct:.4f}%)",
         f"Candles: {len(full)} | {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}",
         train_one_side(full, "LONG"),
         train_one_side(full, "SHORT"),
@@ -140,7 +146,11 @@ def main():
     meta_path = os.path.join(MODEL_DIR, "model_meta_5m.json")
     with open(meta_path, "w") as f:
         json.dump(
-            {"last_retrain": report, "last_retrain_utc": datetime.now(timezone.utc).isoformat()},
+            {
+                "last_retrain": report,
+                "fee_model": f"coinswitch_{COINSWITCH_EXEC_MODE}",
+                "last_retrain_utc": datetime.now(timezone.utc).isoformat(),
+            },
             f,
             indent=2,
         )
