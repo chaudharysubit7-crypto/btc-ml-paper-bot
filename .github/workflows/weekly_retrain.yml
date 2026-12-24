@@ -34,7 +34,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          for f in model_long_5m.pkl model_short_5m.pkl model_meta_5m.json model_long.pkl model_short.pkl model_meta.json; do
+          for f in model_long_5m.pkl model_short_5m.pkl model_meta_5m.json; do
             if [ -f "$f" ]; then
               git add -f "$f"
             fi
