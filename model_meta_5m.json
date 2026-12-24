@@ -1,0 +1,4 @@
+{
+  "last_retrain": "MMC Retrain Report (BTC/USD 5m | Body-to-Body $ Copy)\nCandles: 25895 | 2026-12-24 08:04 UTC\n[LONG] Total setups=43 (Train=34, Test=9)\n  Raw Test: 9 tr | 1:2=1 (11.1%) | Runner=1 | BE=2 | L=6 | AvgMaxR=0.77 | AvgFee=0.48R | Net=-8.12R\n  ML>=0.52: 2 tr | 1:2=0 (0.0%) | Runner=0 | BE=0 | L=2 | AvgMaxR=0.47 | AvgFee=0.53R | Net=-3.06R\n  Top Clues: engulf_mult(64), rsi_14(59), body_ratio(40), hour_utc(28), squeeze_ratio(23), vol_ratio(21)\n  Status: First model saved\n[SHORT] Total setups=49 (Train=39, Test=10)\n  Raw Test: 10 tr | 1:2=3 (30.0%) | Runner=1 | BE=1 | L=6 | AvgMaxR=1.37 | AvgFee=0.47R | Net=-5.73R\n  ML>=0.52: 1 tr | 1:2=0 (0.0%) | Runner=0 | BE=0 | L=1 | AvgMaxR=0.90 | AvgFee=0.55R | Net=-1.55R\n  Top Clues: matched_h_usd(39), qfl_ratio(38), cur_leg_bars(36), engulf_mult(34), bias_1h(31), vol_ratio(29)\n  Status: First model saved",
+  "last_retrain_utc": "2026-12-24T08:04:33.718341+00:00"
+}
