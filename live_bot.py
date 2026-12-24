@@ -13,7 +13,7 @@ from strategy import (
 )
 
 THRESHOLD = 0.52
-MAX_OPEN_TRADES = 3
+MAX_OPEN_TRADES = 1
 MAX_CATCHUP_BARS = 24
 MAX_ENTRY_DELAY_MIN = 20
 
@@ -214,7 +214,7 @@ def update_open_trades(trades, closed_df, state):
                     f"PAPER RESULT [{status}] - {SYMBOL} {TIMEFRAME} {side}\n"
                     f"Entry: {entry:.2f} -> Exit: {exit_price:.2f} | Max Seen: {max_r:.2f}R\n"
                     f"Net (CoinSwitch {COINSWITCH_EXEC_MODE} fees): {net_r:+.2f}R ({pnl_usd:+.2f} USD)\n"
-                    f"Balance: ${state['balance']:.2f} | Stage {new_st['stage']} ({new_st['phase']}){promo}"
+                    f"Balance: ${state['balance']:.2f} | Stage {new_st['stage']} ({new_st['phase']}) [{new_st['lot_mode']}]{promo}"
                 )
     return trades
 
@@ -342,6 +342,8 @@ def main():
 
                         if decision == "TAKE":
                             delay_note = f" | Delay: {age_min:.0f}m" if age_min >= 5 else ""
+                            notional_usd = btc_qty * plan["entry"]
+                            eff_lev = notional_usd / max(1.0, float(state["balance"]))
                             send_telegram(
                                 f"PAPER TRADE [TAKE {side}] - {SYMBOL} ({TIMEFRAME}){delay_note}\n"
                                 f"Candle (UTC): {bar_ts_str}\n"
@@ -349,7 +351,8 @@ def main():
                                 f"Entry: {plan['entry']:.2f} | SL: {plan['sl']:.2f} (${plan['sl_dist']:.1f})\n"
                                 f"BE Trigger (+1R) -> TP1 (1:2): {plan['tp1']:.2f} | TP2 (1:{plan['tp2_rr']:.1f}): {plan['tp2']:.2f}\n"
                                 f"{mode_tag} | CoinSwitch Fee ({COINSWITCH_EXEC_MODE}): {plan['fee_r']:.2f}R\n"
-                                f"7-Stage: Stage {st['stage']} ({st['phase']}) | Risk: ${st['risk_usd']:.2f} | Ref Lot: {st['lot_ref']} | BTC Qty: {btc_qty:.4f}"
+                                f"Stage {st['stage']} ({st['phase']}) [{st['lot_mode']}] | Risk: ${st['risk_usd']:.2f} ({st['risk_pct']:.1f}%, range {st['risk_range']})\n"
+                                f"Ref Lot: {st['lot_ref']} (Eq: {st['eq_lot']:.2f} lot) | BTC Qty: {btc_qty:.5f} | Notional: ${notional_usd:.0f} (~{eff_lev:.1f}x)"
                             )
 
             state["last_checked_ts"] = bar_ts_str
@@ -374,7 +377,7 @@ def main():
                 format_stats("Raw (All)", trades),
                 format_stats("ML (TAKE)", trades[trades["decision"] == "TAKE"] if not trades.empty else trades),
                 f"Open Virtual Trades: {open_cnt}",
-                f"Paper Balance: ${state['balance']:.2f} | Stage {st['stage']} ({st['phase']})",
+                f"Paper Balance: ${state['balance']:.2f} | Stage {st['stage']} ({st['phase']}) [{st['lot_mode']}] | Risk: ${st['risk_usd']:.2f} ({st['risk_pct']:.1f}%, Eq: {st['eq_lot']:.2f} lot)",
             ])
             send_telegram(report)
             state["last_report_date"] = today_ist
