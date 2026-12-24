@@ -21,14 +21,20 @@ BE_LOCK_R = 0.10              # BE shift ke baad +0.10R lock
 RUNNER_LOCK_R = 0.50          # TP1 ke baad runner SL +0.50R lock
 LOOKAHEAD_BARS = 72           # 72 x 5m = 6 ghante max hold timeout
 
-# Body-to-Body $ Copy & QFL Settings (zaroorat ke hisaab se tune karein)
+# Chart-based 7-Stage Lot / Risk Mode:
+# "min" = lower bound ($4 at $100, $8 at $200, $30 at $1000...) [Recommended]
+# "mid" = midpoint    ($6 at $100, $10 at $200, $35 at $1000...)
+# "max" = upper bound ($8 at $100, $12 at $200, $40 at $1000...)
+LOT_PLAN_MODE = "min"
+
+# Body-to-Body $ Copy & QFL Settings
 MIN_MOVE_USD = 120.0          # Minimum USD body-to-body leg size
-QFL_MIN = 0.85                # Matched move ratio min (original: ~0.89)
-QFL_MAX = 1.08                # Matched move ratio max (original: ~1.02)
+QFL_MIN = 0.85                # Matched move ratio min
+QFL_MAX = 1.08                # Matched move ratio max
 LEG_REV_ATR_MULT = 1.25       # Leg reversal detection sensitivity
 COOLDOWN_BARS = 3             # Lagatar duplicate signals rokne ke liye
 
-# Stop Loss Clamps (tight 5m stops se high fee_r bachane ke liye)
+# Stop Loss Clamps
 SL_BUFFER_ATR = 0.20
 MIN_SL_PCT = 0.0025           # Min 0.25% SL distance
 MAX_SL_PCT = 0.0150           # Max 1.50% SL distance
@@ -313,7 +319,6 @@ def build_features_and_signals(df: pd.DataFrame, df_1h: pd.DataFrame, df_4h: pd.
         u_wick = h - b_hi
         l_wick = b_lo - l
 
-        # Signal check flipping se pehle active leg par karein taaki reversal candle miss na ho
         prev_dir = active_dir
         prev_bars = i - leg_start_idx + 1
 
@@ -519,23 +524,56 @@ def simulate_trade_outcome(
     }
 
 
-def get_stage_plan(balance: float) -> dict:
+def get_stage_plan(balance: float, mode: str = LOT_PLAN_MODE) -> dict:
     bal = max(1.0, float(balance))
+    if mode not in ("min", "mid", "max"):
+        raise ValueError(f"Unknown LOT_PLAN_MODE: {mode}")
+
+    # (next_milestone_cap, stage, phase, risk_min, risk_max, lot_ref)
     stages = [
-        (200.0, 1, "Seed Stage", 0.020, "0.001 BTC"),
-        (400.0, 2, "Build Stage", 0.020, "0.002 BTC"),
-        (800.0, 3, "Growth Stage", 0.020, "0.004 BTC"),
-        (1600.0, 4, "Scale Stage", 0.0175, "0.008 BTC"),
-        (3200.0, 5, "Momentum Stage", 0.015, "0.015 BTC"),
-        (6400.0, 6, "Pro Stage", 0.0125, "0.030 BTC"),
-        (float("inf"), 7, "Elite Stage", 0.010, "0.060 BTC"),
+        (200.0, 1, "Seed Stage", 4.0, 8.0, "0.02 - 0.04 Lot"),
+        (400.0, 2, "Foundation Phase", 8.0, 12.0, "0.04 - 0.06 Lot"),
+        (1000.0, 3, "Early Scaling", 16.0, 20.0, "0.08 - 0.10 Lot"),
+        (2000.0, 4, "Acceleration Phase", 30.0, 40.0, "0.15 - 0.20 Lot"),
+        (5000.0, 5, "Consistent Growth", 60.0, 90.0, "0.30 - 0.45 Lot"),
+        (10000.0, 6, "Professional Level", 150.0, 200.0, "0.75 - 1.00 Lot"),
+        (float("inf"), 7, "Wealth Compounding", 300.0, 400.0, "1.50 - 2.00 Lot"),
     ]
-    for cap, stage, phase, risk_pct, lot_ref in stages:
+
+    # Balance $100 se neeche girne par drawdown cap
+    cap_pct = {"min": 0.04, "mid": 0.06, "max": 0.08}[mode]
+
+    for cap, stage, phase, r_min, r_max, lot_ref in stages:
         if bal < cap:
+            if mode == "min":
+                raw_risk = r_min
+            elif mode == "mid":
+                raw_risk = (r_min + r_max) / 2.0
+            else:
+                raw_risk = r_max
+
+            risk_usd = round(max(1.0, min(raw_risk, bal * cap_pct)), 2)
+            eq_lot = round(risk_usd / 200.0, 2)  # 20 pips @ $10/pip equivalent
             return {
                 "stage": stage,
                 "phase": phase,
-                "risk_usd": round(max(1.0, bal * risk_pct), 2),
+                "risk_usd": risk_usd,
+                "risk_pct": round((risk_usd / bal) * 100.0, 2),
+                "risk_range": f"${r_min:.0f}-${r_max:.0f}",
                 "lot_ref": lot_ref,
+                "eq_lot": eq_lot,
+                "lot_mode": mode,
             }
-    return {"stage": 7, "phase": "Elite Stage", "risk_usd": round(bal * 0.01, 2), "lot_ref": "0.060 BTC"}
+
+    fallback_raw = 300.0 if mode == "min" else (350.0 if mode == "mid" else 400.0)
+    risk_usd = round(max(1.0, min(fallback_raw, bal * cap_pct)), 2)
+    return {
+        "stage": 7,
+        "phase": "Wealth Compounding",
+        "risk_usd": risk_usd,
+        "risk_pct": round((risk_usd / bal) * 100.0, 2),
+        "risk_range": "$300-$400",
+        "lot_ref": "1.50 - 2.00 Lot",
+        "eq_lot": round(risk_usd / 200.0, 2),
+        "lot_mode": mode,
+    }
