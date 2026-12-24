@@ -13,8 +13,8 @@ from strategy import (
 
 THRESHOLD = 0.52
 MAX_OPEN_TRADES = 3
-MAX_CATCHUP_BARS = 24       # Delay/gap ke baad max 24 closed 5m bars (2h) scan karein
-MAX_ENTRY_DELAY_MIN = 20    # Public */5 ke liye 20; Private */30 use karein toh 40 rakhein
+MAX_CATCHUP_BARS = 24
+MAX_ENTRY_DELAY_MIN = 20
 
 STORAGE_DIR = os.getenv("BOT_STORAGE_DIR", ".")
 os.makedirs(STORAGE_DIR, exist_ok=True)
@@ -35,17 +35,35 @@ STR_COLS = ["id", "entry_time", "last_bar_ts", "side", "confirm_type", "decision
 def load_state():
     if os.path.exists(STATE_FILE):
         with open(STATE_FILE, "r") as f:
-            return json.load(f)
+            st = json.load(f)
+            st.setdefault("is_connected", True)
+            return st
     return {
         "last_checked_ts": "",
         "last_report_date": "",
         "balance": STARTING_BALANCE,
+        "is_connected": True,
     }
 
 
 def save_state(state):
     with open(STATE_FILE, "w") as f:
         json.dump(state, f, indent=2)
+
+
+def notify_disconnect(state, reason):
+    if state.get("is_connected", True):
+        now_ist = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d %H:%M IST")
+        send_telegram(f"BOT DISCONNECTED ({now_ist}) - {SYMBOL} {TIMEFRAME}\nReason: {reason}")
+        state["is_connected"] = False
+        save_state(state)
+
+
+def notify_reconnect_if_needed(state):
+    if not state.get("is_connected", True):
+        now_ist = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d %H:%M IST")
+        send_telegram(f"BOT RECONNECTED ({now_ist}) - {SYMBOL} {TIMEFRAME}\nLive scanning resumed.")
+        state["is_connected"] = True
 
 
 def load_trades():
@@ -113,7 +131,6 @@ def update_open_trades(trades, closed_df, state):
             if fav_r > max_r:
                 max_r = fav_r
 
-            # 1. Conservative SL hit check pehle
             sl_touched = (lo <= sl_curr) if side == "LONG" else (hi >= sl_curr)
             if sl_touched:
                 exit_r = ((sl_curr - entry) / sl_dist) if side == "LONG" else ((entry - sl_curr) / sl_dist)
@@ -123,7 +140,6 @@ def update_open_trades(trades, closed_df, state):
                 closed_now = True
                 break
 
-            # 2. TP2 runner hit (TP1 ke baad hi)
             if tp1_hit:
                 tp2_touched = (hi >= tp2) if side == "LONG" else (lo <= tp2)
                 if tp2_touched:
@@ -133,7 +149,6 @@ def update_open_trades(trades, closed_df, state):
                     closed_now = True
                     break
             else:
-                # 3. TP1 (1:2) hit -> partial book + runner active
                 tp1_touched = (hi >= tp1) if side == "LONG" else (lo <= tp1)
                 if tp1_touched:
                     tp1_hit = True
@@ -151,7 +166,6 @@ def update_open_trades(trades, closed_df, state):
                         status, exit_price, exit_time = "WIN_TP1", tp1, ts_str
                         closed_now = True
                         break
-                # 4. Breakeven hit (+1.0R)
                 elif not be_active and fav_r >= BE_TRIGGER_R:
                     be_active = True
                     sl_curr = entry + BE_LOCK_R * sl_dist if side == "LONG" else entry - BE_LOCK_R * sl_dist
@@ -161,7 +175,6 @@ def update_open_trades(trades, closed_df, state):
                             f"SL shifted to {sl_curr:.2f} (Entry: {entry:.2f})"
                         )
 
-            # 5. Timeout check
             if bars_held >= LOOKAHEAD_BARS:
                 rem_r = ((cl - entry) / sl_dist) if side == "LONG" else ((entry - cl) / sl_dist)
                 realized_r += rem_weight * rem_r
@@ -227,164 +240,155 @@ def main():
     state = load_state()
     trades = load_trades()
     models = load_models()
-    ex = get_exchange()
 
-    # 900 x 5m candles (~3.1 din lookback)
-    df = fetch_ohlcv_df(ex, SYMBOL, TIMEFRAME, total_candles=900, limit=300)
-    if len(df) < 120:
-        print(f"[WARN] Coinbase fetch returned only {len(df)} bars; next scheduled run will retry.")
-        return
+    try:
+        ex = get_exchange()
+        df = fetch_ohlcv_df(ex, SYMBOL, TIMEFRAME, total_candles=900, limit=300)
+        if len(df) < 120:
+            notify_disconnect(state, f"Exchange returned only {len(df)} bars")
+            return
 
-    df_1h = fetch_ohlcv_df(ex, SYMBOL, "1h", limit=150)
-    df_4h = fetch_ohlcv_df(ex, SYMBOL, "4h", limit=150)
-    full = build_features_and_signals(df, df_1h, df_4h)
+        df_1h = fetch_ohlcv_df(ex, SYMBOL, "1h", limit=150)
+        df_4h = fetch_ohlcv_df(ex, SYMBOL, "4h", limit=150)
+        full = build_features_and_signals(df, df_1h, df_4h)
 
-    # Sirf genuinely closed 5m candles rakhein (running incomplete candle excluded)
-    now_utc = pd.Timestamp.now(tz="UTC").tz_localize(None)
-    closed_df = (
-        full[full["timestamp"] + pd.Timedelta(minutes=TF_MINUTES) <= now_utc]
-        .reset_index(drop=True)
-    )
-    if len(closed_df) < 80:
-        print("[WARN] Not enough closed candles yet; retrying next run.")
-        return
+        now_utc = pd.Timestamp.now(tz="UTC").tz_localize(None)
+        closed_df = (
+            full[full["timestamp"] + pd.Timedelta(minutes=TF_MINUTES) <= now_utc]
+            .reset_index(drop=True)
+        )
+        if len(closed_df) < 80:
+            notify_disconnect(state, "Not enough closed candles received")
+            return
 
-    # 1. Pehle existing open trades ko latest closed candles tak update karein
-    trades = update_open_trades(trades, closed_df, state)
+        # Agar pehle disconnect hua tha toh ek baar reconnect alert bhejein
+        notify_reconnect_if_needed(state)
 
-    # 2. Catch-up: pichle run se ab tak ki saari nayi closed candles scan karein
-    last_checked_str = state.get("last_checked_ts", "")
-    is_first_run = (not last_checked_str)
-    if is_first_run:
-        candidate_positions = [len(closed_df) - 1]
-    else:
-        last_checked_dt = pd.to_datetime(last_checked_str)
-        mask = closed_df["timestamp"] > last_checked_dt
-        candidate_positions = [int(i) for i in closed_df.index[mask].tolist()]
-        if len(candidate_positions) > MAX_CATCHUP_BARS:
-            candidate_positions = candidate_positions[-MAX_CATCHUP_BARS:]
-
-    new_signals_count = 0
-    for pos in candidate_positions:
-        if pos < 1:
-            continue
-        row = closed_df.iloc[pos]
-        prev_row = closed_df.iloc[pos - 1]
-        bar_ts = row["timestamp"]
-        bar_ts_str = str(bar_ts)
-        age_min = (now_utc - (bar_ts + pd.Timedelta(minutes=TF_MINUTES))).total_seconds() / 60.0
-
-        side = "LONG" if row["sig_long"] == 1 else ("SHORT" if row["sig_short"] == 1 else None)
-        if side:
-            plan = calc_sl_tp(row, prev_row, side)
-            if plan is not None:
-                open_take_cnt = (
-                    int(((trades["status"] == "OPEN") & (trades["decision"] == "TAKE")).sum())
-                    if not trades.empty else 0
-                )
-                m = models.get(side.lower())
-                if m is not None:
-                    X_live = closed_df.iloc[[pos]][FEATURE_COLS]
-                    conf = float(m.predict_proba(X_live)[0][1])
-                    ml_ok = (conf >= THRESHOLD)
-                    mode_tag = f"ML {conf*100:.1f}%"
-                else:
-                    conf = 0.0
-                    ml_ok = True
-                    mode_tag = "RAW (model missing)"
-
-                delay_ok = (age_min <= MAX_ENTRY_DELAY_MIN)
-                slots_ok = (open_take_cnt < MAX_OPEN_TRADES)
-                decision = "TAKE" if (ml_ok and delay_ok and slots_ok) else "SKIP"
-
-                trade_id = f"{side}_{bar_ts_str.replace(' ', '_')}"
-                if trade_id not in trades["id"].values:
-                    st = get_stage_plan(state["balance"])
-                    btc_qty = st["risk_usd"] / plan["sl_dist"]
-                    new_row = {
-                        "id": trade_id, "entry_time": bar_ts_str, "last_bar_ts": bar_ts_str,
-                        "side": side, "confirm_type": str(row["confirm_type"]),
-                        "entry": round(plan["entry"], 2), "sl": round(plan["sl"], 2),
-                        "sl_curr": round(plan["sl"], 2), "tp1": round(plan["tp1"], 2),
-                        "tp2": round(plan["tp2"], 2), "sl_dist": round(plan["sl_dist"], 2),
-                        "fee_r": round(plan["fee_r"], 4),
-                        "qfl_ratio": round(float(row["qfl_ratio"]), 4),
-                        "matched_h_usd": round(float(row["matched_h_usd"]), 2),
-                        "confidence": round(conf, 4), "decision": decision,
-                        "stage": st["stage"], "risk_usd": st["risk_usd"],
-                        "btc_qty": round(btc_qty, 5),
-                        "be_active": 0, "tp1_hit": 0, "realized_r": 0.0,
-                        "rem_weight": 1.0, "max_r": 0.0,
-                        "status": "OPEN", "exit_time": "", "exit_price": 0.0,
-                        "net_r": 0.0, "pnl_usd": 0.0, "bars_held": 0,
-                    }
-                    if trades.empty:
-                        trades = pd.DataFrame([new_row], columns=COLS)
-                    else:
-                        trades = pd.concat([trades, pd.DataFrame([new_row])], ignore_index=True)
-                    new_signals_count += 1
-
-                    if decision == "TAKE":
-                        delay_note = f" | Delay: {age_min:.0f}m" if age_min >= 5 else ""
-                        send_telegram(
-                            f"PAPER TRADE [TAKE {side}] - {SYMBOL} ({TIMEFRAME}){delay_note}\n"
-                            f"Candle (UTC): {bar_ts_str}\n"
-                            f"Setup: {row['confirm_type']} | Matched Move: ${row['matched_h_usd']:.1f} (QFL {row['qfl_ratio']*100:.1f}%)\n"
-                            f"Entry: {plan['entry']:.2f} | SL: {plan['sl']:.2f} (${plan['sl_dist']:.1f})\n"
-                            f"BE Trigger (+1R) -> TP1 (1:2): {plan['tp1']:.2f} | TP2 (1:{plan['tp2_rr']:.1f}): {plan['tp2']:.2f}\n"
-                            f"{mode_tag} | Est Fee: {plan['fee_r']:.2f}R\n"
-                            f"7-Stage: Stage {st['stage']} ({st['phase']}) | Risk: ${st['risk_usd']:.2f} | Ref Lot: {st['lot_ref']} | BTC Qty: {btc_qty:.4f}"
-                        )
-                    else:
-                        reasons = []
-                        if not ml_ok:
-                            reasons.append(f"ML {conf*100:.1f}% < {THRESHOLD*100:.0f}%")
-                        if not delay_ok:
-                            reasons.append(f"Delayed {age_min:.0f}m > {MAX_ENTRY_DELAY_MIN}m")
-                        if not slots_ok:
-                            reasons.append(f"Max {MAX_OPEN_TRADES} open")
-                        send_telegram(
-                            f"SKIPPED [AVOID {side}] - {SYMBOL} ({TIMEFRAME})\n"
-                            f"Candle (UTC): {bar_ts_str} | Setup: {row['confirm_type']} | QFL {row['qfl_ratio']*100:.1f}%\n"
-                            f"Reason: {', '.join(reasons)} | Shadow tracking ON."
-                        )
-
-        state["last_checked_ts"] = bar_ts_str
-
-    # 3. Catch-up ke dauran naye khule trades ko baaki closed candles par turant sync karein
-    if new_signals_count > 0:
         trades = update_open_trades(trades, closed_df, state)
 
-    # 4. Daily IST Summary Report (+ first-run confirmation)
-    today_ist = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d")
-    if is_first_run or today_ist != state.get("last_report_date", ""):
-        st = get_stage_plan(state["balance"])
-        open_cnt = int((trades["status"] == "OPEN").sum()) if not trades.empty else 0
-        header = (
-            f"MMC {TIMEFRAME} GITHUB 24/7 CONNECTED ({today_ist} IST) - {SYMBOL}"
-            if is_first_run
-            else f"Daily MMC Live Report ({today_ist} IST) - {SYMBOL} {TIMEFRAME}"
+        last_checked_str = state.get("last_checked_ts", "")
+        is_first_run = (not last_checked_str)
+        if is_first_run:
+            candidate_positions = [len(closed_df) - 1]
+        else:
+            last_checked_dt = pd.to_datetime(last_checked_str)
+            mask = closed_df["timestamp"] > last_checked_dt
+            candidate_positions = [int(i) for i in closed_df.index[mask].tolist()]
+            if len(candidate_positions) > MAX_CATCHUP_BARS:
+                candidate_positions = candidate_positions[-MAX_CATCHUP_BARS:]
+
+        new_signals_count = 0
+        for pos in candidate_positions:
+            if pos < 1:
+                continue
+            row = closed_df.iloc[pos]
+            prev_row = closed_df.iloc[pos - 1]
+            bar_ts = row["timestamp"]
+            bar_ts_str = str(bar_ts)
+            age_min = (now_utc - (bar_ts + pd.Timedelta(minutes=TF_MINUTES))).total_seconds() / 60.0
+
+            side = "LONG" if row["sig_long"] == 1 else ("SHORT" if row["sig_short"] == 1 else None)
+            if side:
+                plan = calc_sl_tp(row, prev_row, side)
+                if plan is not None:
+                    open_take_cnt = (
+                        int(((trades["status"] == "OPEN") & (trades["decision"] == "TAKE")).sum())
+                        if not trades.empty else 0
+                    )
+                    m = models.get(side.lower())
+                    if m is not None:
+                        X_live = closed_df.iloc[[pos]][FEATURE_COLS]
+                        conf = float(m.predict_proba(X_live)[0][1])
+                        ml_ok = (conf >= THRESHOLD)
+                        mode_tag = f"ML {conf*100:.1f}%"
+                    else:
+                        conf = 0.0
+                        ml_ok = True
+                        mode_tag = "RAW (model missing)"
+
+                    delay_ok = (age_min <= MAX_ENTRY_DELAY_MIN)
+                    slots_ok = (open_take_cnt < MAX_OPEN_TRADES)
+                    decision = "TAKE" if (ml_ok and delay_ok and slots_ok) else "SKIP"
+
+                    trade_id = f"{side}_{bar_ts_str.replace(' ', '_')}"
+                    if trade_id not in trades["id"].values:
+                        st = get_stage_plan(state["balance"])
+                        btc_qty = st["risk_usd"] / plan["sl_dist"]
+                        new_row = {
+                            "id": trade_id, "entry_time": bar_ts_str, "last_bar_ts": bar_ts_str,
+                            "side": side, "confirm_type": str(row["confirm_type"]),
+                            "entry": round(plan["entry"], 2), "sl": round(plan["sl"], 2),
+                            "sl_curr": round(plan["sl"], 2), "tp1": round(plan["tp1"], 2),
+                            "tp2": round(plan["tp2"], 2), "sl_dist": round(plan["sl_dist"], 2),
+                            "fee_r": round(plan["fee_r"], 4),
+                            "qfl_ratio": round(float(row["qfl_ratio"]), 4),
+                            "matched_h_usd": round(float(row["matched_h_usd"]), 2),
+                            "confidence": round(conf, 4), "decision": decision,
+                            "stage": st["stage"], "risk_usd": st["risk_usd"],
+                            "btc_qty": round(btc_qty, 5),
+                            "be_active": 0, "tp1_hit": 0, "realized_r": 0.0,
+                            "rem_weight": 1.0, "max_r": 0.0,
+                            "status": "OPEN", "exit_time": "", "exit_price": 0.0,
+                            "net_r": 0.0, "pnl_usd": 0.0, "bars_held": 0,
+                        }
+                        if trades.empty:
+                            trades = pd.DataFrame([new_row], columns=COLS)
+                        else:
+                            trades = pd.concat([trades, pd.DataFrame([new_row])], ignore_index=True)
+                        new_signals_count += 1
+
+                        # Sirf actual TAKE trade par hi Telegram alert bhejein (SKIP silent rahega)
+                        if decision == "TAKE":
+                            delay_note = f" | Delay: {age_min:.0f}m" if age_min >= 5 else ""
+                            send_telegram(
+                                f"PAPER TRADE [TAKE {side}] - {SYMBOL} ({TIMEFRAME}){delay_note}\n"
+                                f"Candle (UTC): {bar_ts_str}\n"
+                                f"Setup: {row['confirm_type']} | Matched Move: ${row['matched_h_usd']:.1f} (QFL {row['qfl_ratio']*100:.1f}%)\n"
+                                f"Entry: {plan['entry']:.2f} | SL: {plan['sl']:.2f} (${plan['sl_dist']:.1f})\n"
+                                f"BE Trigger (+1R) -> TP1 (1:2): {plan['tp1']:.2f} | TP2 (1:{plan['tp2_rr']:.1f}): {plan['tp2']:.2f}\n"
+                                f"{mode_tag} | Est Fee: {plan['fee_r']:.2f}R\n"
+                                f"7-Stage: Stage {st['stage']} ({st['phase']}) | Risk: ${st['risk_usd']:.2f} | Ref Lot: {st['lot_ref']} | BTC Qty: {btc_qty:.4f}"
+                            )
+
+            state["last_checked_ts"] = bar_ts_str
+
+        if new_signals_count > 0:
+            trades = update_open_trades(trades, closed_df, state)
+
+        # Daily IST Summary Report (din me 1 baar) + First-run Connected alert
+        today_ist = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d")
+        if is_first_run or today_ist != state.get("last_report_date", ""):
+            st = get_stage_plan(state["balance"])
+            open_cnt = int((trades["status"] == "OPEN").sum()) if not trades.empty else 0
+            header = (
+                f"MMC {TIMEFRAME} GITHUB 24/7 CONNECTED ({today_ist} IST) - {SYMBOL}"
+                if is_first_run
+                else f"Daily MMC Live Report ({today_ist} IST) - {SYMBOL} {TIMEFRAME}"
+            )
+            report = "\n".join([
+                header,
+                f"Models: {list(models.keys()) if models else 'NONE (run Weekly Auto Retrain)'}",
+                format_stats("Raw (All)", trades),
+                format_stats("ML (TAKE)", trades[trades["decision"] == "TAKE"] if not trades.empty else trades),
+                f"Open Virtual Trades: {open_cnt}",
+                f"Paper Balance: ${state['balance']:.2f} | Stage {st['stage']} ({st['phase']})",
+            ])
+            send_telegram(report)
+            state["last_report_date"] = today_ist
+
+        trades.to_csv(TRADES_FILE, index=False)
+        save_state(state)
+
+        last_close = float(closed_df.iloc[-1]["close"])
+        open_all = int((trades["status"] == "OPEN").sum()) if not trades.empty else 0
+        print(
+            f"[{state['last_checked_ts']}] Scanned={len(candidate_positions)} bars | "
+            f"NewSignals={new_signals_count} | Close={last_close:.2f} | Open={open_all} | Bal=${state['balance']:.2f}"
         )
-        report = "\n".join([
-            header,
-            f"Models: {list(models.keys()) if models else 'NONE (run Weekly Auto Retrain)'}",
-            format_stats("Raw (All)", trades),
-            format_stats("ML (TAKE)", trades[trades["decision"] == "TAKE"] if not trades.empty else trades),
-            f"Open Virtual Trades: {open_cnt}",
-            f"Paper Balance: ${state['balance']:.2f} | Stage {st['stage']} ({st['phase']})",
-        ])
-        send_telegram(report)
-        state["last_report_date"] = today_ist
 
-    trades.to_csv(TRADES_FILE, index=False)
-    save_state(state)
-
-    last_close = float(closed_df.iloc[-1]["close"])
-    open_all = int((trades["status"] == "OPEN").sum()) if not trades.empty else 0
-    print(
-        f"[{state['last_checked_ts']}] Scanned={len(candidate_positions)} bars | "
-        f"NewSignals={new_signals_count} | Close={last_close:.2f} | Open={open_all} | Bal=${state['balance']:.2f}"
-    )
+    except Exception as e:
+        notify_disconnect(state, str(e))
+        raise
 
 
 if __name__ == "__main__":
