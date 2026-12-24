@@ -7,7 +7,6 @@ from datetime import datetime, timezone, timedelta
 from strategy import (
     SYMBOL, TIMEFRAME, TF_MINUTES, TP1_RR, TP1_CLOSE_PCT, BE_TRIGGER_R, BE_LOCK_R,
     RUNNER_LOCK_R, LOOKAHEAD_BARS, FEATURE_COLS, STARTING_BALANCE,
-    COINSWITCH_EXEC_MODE, get_coinswitch_rt_fee_pct,
     get_exchange, fetch_ohlcv_df, build_features_and_signals,
     calc_sl_tp, get_stage_plan, send_telegram
 )
@@ -24,7 +23,7 @@ STATE_FILE = os.path.join(STORAGE_DIR, "state_5m.json")
 
 COLS = [
     "id", "entry_time", "last_bar_ts", "side", "confirm_type",
-    "entry", "sl", "sl_curr", "tp1", "tp2", "sl_dist", "fee_r",
+    "entry", "sl", "sl_curr", "tp1", "tp2", "sl_dist",
     "qfl_ratio", "matched_h_usd", "confidence", "decision",
     "stage", "risk_usd", "btc_qty",
     "be_active", "tp1_hit", "realized_r", "rem_weight", "max_r",
@@ -109,7 +108,7 @@ def update_open_trades(trades, closed_df, state):
         entry = float(t["entry"])
         sl_curr = float(t["sl_curr"])
         tp1, tp2 = float(t["tp1"]), float(t["tp2"])
-        sl_dist, fee_r = float(t["sl_dist"]), float(t["fee_r"])
+        sl_dist = float(t["sl_dist"])
         risk_usd = float(t["risk_usd"])
         be_active = bool(int(t["be_active"]))
         tp1_hit = bool(int(t["tp1_hit"]))
@@ -195,7 +194,7 @@ def update_open_trades(trades, closed_df, state):
         trades.at[idx, "bars_held"] = bars_held
 
         if closed_now:
-            net_r = realized_r - fee_r
+            net_r = realized_r  # Pure price-action R (no fees)
             pnl_usd = net_r * risk_usd
             trades.at[idx, "status"] = status
             trades.at[idx, "exit_time"] = exit_time
@@ -213,7 +212,7 @@ def update_open_trades(trades, closed_df, state):
                 send_telegram(
                     f"PAPER RESULT [{status}] - {SYMBOL} {TIMEFRAME} {side}\n"
                     f"Entry: {entry:.2f} -> Exit: {exit_price:.2f} | Max Seen: {max_r:.2f}R\n"
-                    f"Net (CoinSwitch {COINSWITCH_EXEC_MODE} fees): {net_r:+.2f}R ({pnl_usd:+.2f} USD)\n"
+                    f"Result (No Fee): {net_r:+.2f}R ({pnl_usd:+.2f} USD)\n"
                     f"Balance: ${state['balance']:.2f} | Stage {new_st['stage']} ({new_st['phase']}) [{new_st['lot_mode']}]{promo}"
                 )
     return trades
@@ -233,7 +232,7 @@ def format_stats(label, sub):
     net_r = float(closed["net_r"].astype(float).sum())
     return (
         f"{label}: {cnt} tr | 1:2={tp1_hits} ({tp1_hits/cnt*100:.1f}%) | "
-        f"Run={runners} | BE={bes} | L={losses} | Net={net_r:+.2f}R"
+        f"Run={runners} | BE={bes} | L={losses} | Total={net_r:+.2f}R"
     )
 
 
@@ -323,7 +322,6 @@ def main():
                             "entry": round(plan["entry"], 2), "sl": round(plan["sl"], 2),
                             "sl_curr": round(plan["sl"], 2), "tp1": round(plan["tp1"], 2),
                             "tp2": round(plan["tp2"], 2), "sl_dist": round(plan["sl_dist"], 2),
-                            "fee_r": round(plan["fee_r"], 4),
                             "qfl_ratio": round(float(row["qfl_ratio"]), 4),
                             "matched_h_usd": round(float(row["matched_h_usd"]), 2),
                             "confidence": round(conf, 4), "decision": decision,
@@ -350,7 +348,7 @@ def main():
                                 f"Setup: {row['confirm_type']} | Matched Move: ${row['matched_h_usd']:.1f} (QFL {row['qfl_ratio']*100:.1f}%)\n"
                                 f"Entry: {plan['entry']:.2f} | SL: {plan['sl']:.2f} (${plan['sl_dist']:.1f})\n"
                                 f"BE Trigger (+1R) -> TP1 (1:2): {plan['tp1']:.2f} | TP2 (1:{plan['tp2_rr']:.1f}): {plan['tp2']:.2f}\n"
-                                f"{mode_tag} | CoinSwitch Fee ({COINSWITCH_EXEC_MODE}): {plan['fee_r']:.2f}R\n"
+                                f"{mode_tag} | Only 2 CP | No Fee\n"
                                 f"Stage {st['stage']} ({st['phase']}) [{st['lot_mode']}] | Risk: ${st['risk_usd']:.2f} ({st['risk_pct']:.1f}%, range {st['risk_range']})\n"
                                 f"Ref Lot: {st['lot_ref']} (Eq: {st['eq_lot']:.2f} lot) | BTC Qty: {btc_qty:.5f} | Notional: ${notional_usd:.0f} (~{eff_lev:.1f}x)"
                             )
@@ -364,7 +362,6 @@ def main():
         if is_first_run or today_ist != state.get("last_report_date", ""):
             st = get_stage_plan(state["balance"])
             open_cnt = int((trades["status"] == "OPEN").sum()) if not trades.empty else 0
-            fee_rt_pct = get_coinswitch_rt_fee_pct() * 100.0
             header = (
                 f"MMC {TIMEFRAME} GITHUB 24/7 CONNECTED ({today_ist} IST) - {SYMBOL}"
                 if is_first_run
@@ -373,7 +370,7 @@ def main():
             report = "\n".join([
                 header,
                 f"Models: {list(models.keys()) if models else 'NONE (run Weekly Auto Retrain)'}",
-                f"Fees: CoinSwitch PRO BTC Futures ({COINSWITCH_EXEC_MODE}, RT={fee_rt_pct:.4f}%)",
+                "Mode: Only 2 CP | Fees: OFF (Pure Price Action R)",
                 format_stats("Raw (All)", trades),
                 format_stats("ML (TAKE)", trades[trades["decision"] == "TAKE"] if not trades.empty else trades),
                 f"Open Virtual Trades: {open_cnt}",
