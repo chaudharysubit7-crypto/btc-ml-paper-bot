@@ -34,9 +34,19 @@ QFL_MAX = 1.08                # Matched move ratio max
 LEG_REV_ATR_MULT = 1.25       # Leg reversal detection sensitivity
 COOLDOWN_BARS = 3             # Lagatar duplicate signals rokne ke liye
 
+# MMC 1 CP & 2 CP Confirmation Settings (MMC_CP_Confirmations.pdf)
+CP1_MIN_WICK_TO_BODY = 0.75   # Rejection wick >= 0.75x candle body
+CP1_MIN_WICK_PCT = 0.35       # Dominant wick >= 35% of candle range
+CP1_MAX_OPP_WICK_PCT = 0.18   # Opposite wick <= 18% of candle range
+CP1_MIN_BODY_PCT = 0.12       # Solid body >= 12% of range (pure doji filter)
+
+CP2_ENGULF_MULT = 1.05        # Candle 2 body >= 1.05x Candle 1 body
+CP2_MIN_BODY_PCT = 0.50       # Candle 2 solid body >= 50% of range
+CP2_STRICT_WICK_BREAK = True  # True: close Candle 1 ke wick ke paar (False: body ke paar)
+
 # Stop Loss Clamps
 SL_BUFFER_ATR = 0.20
-MIN_SL_PCT = 0.0025           # Min 0.25% SL distance
+MIN_SL_PCT = 0.0025           # Min 0.25% SL distance (CoinSwitch fee guard)
 MAX_SL_PCT = 0.0150           # Max 1.50% SL distance
 
 # ==========================================================
@@ -281,13 +291,12 @@ def build_features_and_signals(df: pd.DataFrame, df_1h: pd.DataFrame, df_4h: pd.
     out["bias_1h"] = out["bias_1h"].fillna(0.0)
     out["bias_4h"] = out["bias_4h"].fillna(0.0)
 
-    # Body-to-Body $ Copy & Match + QFL + Confirmation Signals
+    # Body-to-Body $ Copy & Match + QFL + MMC 1 CP / 2 CP Confirmations
     opens = out["open"].to_numpy(dtype=float)
     closes = out["close"].to_numpy(dtype=float)
     highs = out["high"].to_numpy(dtype=float)
     lows = out["low"].to_numpy(dtype=float)
     atr_arr = out["atr_14"].fillna(MIN_MOVE_USD * 0.25).to_numpy(dtype=float)
-    engulf_arr = out["engulf_mult"].fillna(0.0).to_numpy(dtype=float)
     b1h_arr = out["bias_1h"].to_numpy(dtype=float)
     b4h_arr = out["bias_4h"].to_numpy(dtype=float)
 
@@ -311,7 +320,7 @@ def build_features_and_signals(df: pd.DataFrame, df_1h: pd.DataFrame, df_4h: pd.
 
     for i in range(1, n):
         o, c, h, l = opens[i], closes[i], highs[i], lows[i]
-        po, pc = opens[i - 1], closes[i - 1]
+        po, pc, ph, pl = opens[i - 1], closes[i - 1], highs[i - 1], lows[i - 1]
         b_hi = max(o, c)
         b_lo = min(o, c)
         c_body = abs(c - o)
@@ -319,13 +328,51 @@ def build_features_and_signals(df: pd.DataFrame, df_1h: pd.DataFrame, df_4h: pd.
         u_wick = h - b_hi
         l_wick = b_lo - l
 
+        c_body_pct = c_body / c_rng
+        u_wick_pct = u_wick / c_rng
+        l_wick_pct = l_wick / c_rng
+
+        # ---- 1 CP Confirmations (Green ya Red dono body allowed) ----
+        cp1_bull = (
+            (c_body_pct >= CP1_MIN_BODY_PCT)
+            and (l_wick >= CP1_MIN_WICK_TO_BODY * c_body)
+            and (l_wick_pct >= CP1_MIN_WICK_PCT)
+            and (u_wick_pct <= CP1_MAX_OPP_WICK_PCT)
+        )
+        cp1_bear = (
+            (c_body_pct >= CP1_MIN_BODY_PCT)
+            and (u_wick >= CP1_MIN_WICK_TO_BODY * c_body)
+            and (u_wick_pct >= CP1_MIN_WICK_PCT)
+            and (l_wick_pct <= CP1_MAX_OPP_WICK_PCT)
+        )
+
+        # ---- 2 CP Confirmations (Candle 1 any color + strong engulf/breakout Candle 2) ----
+        p_body = abs(pc - po)
+        p_body_hi = max(po, pc)
+        p_body_lo = min(po, pc)
+
+        bull_break_ok = (c > ph) if CP2_STRICT_WICK_BREAK else (c > p_body_hi)
+        bear_break_ok = (c < pl) if CP2_STRICT_WICK_BREAK else (c < p_body_lo)
+
+        cp2_bull = (
+            (c > o)
+            and (c_body_pct >= CP2_MIN_BODY_PCT)
+            and (p_body > 0.0)
+            and (c_body >= CP2_ENGULF_MULT * p_body)
+            and (o <= ph)
+            and bull_break_ok
+        )
+        cp2_bear = (
+            (c < o)
+            and (c_body_pct >= CP2_MIN_BODY_PCT)
+            and (p_body > 0.0)
+            and (c_body >= CP2_ENGULF_MULT * p_body)
+            and (o >= pl)
+            and bear_break_ok
+        )
+
         prev_dir = active_dir
         prev_bars = i - leg_start_idx + 1
-
-        bull_engulf = (pc < po) and (c > o) and (c > po) and (o <= pc) and (engulf_arr[i] >= 1.05)
-        bear_engulf = (pc > po) and (c < o) and (c < po) and (o >= pc) and (engulf_arr[i] >= 1.05)
-        hammer_pin = (c >= o) and (l_wick >= 1.8 * max(c_body, 1e-9)) and (l_wick / c_rng >= 0.50)
-        shoot_star = (c <= o) and (u_wick >= 1.8 * max(c_body, 1e-9)) and (u_wick / c_rng >= 0.50)
 
         sig_fired = False
         if prev_dir == -1 and last_down_h >= MIN_MOVE_USD:
@@ -335,12 +382,15 @@ def build_features_and_signals(df: pd.DataFrame, df_1h: pd.DataFrame, df_4h: pd.
             qfl_ratio[i] = ratio
             if (
                 QFL_MIN <= ratio <= QFL_MAX
-                and (bull_engulf or hammer_pin)
+                and (cp2_bull or cp1_bull)
                 and (b1h_arr[i] >= 0 or b4h_arr[i] >= 0)
                 and (i - last_sig_long >= COOLDOWN_BARS)
             ):
                 sig_long[i] = 1
-                confirm_type[i] = "BULL_ENGULF" if bull_engulf else "HAMMER_PIN"
+                if cp2_bull:
+                    confirm_type[i] = "2CP_BULL_G_G" if pc >= po else "2CP_BULL_R_G"
+                else:
+                    confirm_type[i] = "1CP_BULL_GREEN" if c >= o else "1CP_BULL_RED"
                 last_sig_long = i
                 sig_fired = True
 
@@ -351,12 +401,15 @@ def build_features_and_signals(df: pd.DataFrame, df_1h: pd.DataFrame, df_4h: pd.
             qfl_ratio[i] = ratio
             if (
                 QFL_MIN <= ratio <= QFL_MAX
-                and (bear_engulf or shoot_star)
+                and (cp2_bear or cp1_bear)
                 and (b1h_arr[i] <= 0 or b4h_arr[i] <= 0)
                 and (i - last_sig_short >= COOLDOWN_BARS)
             ):
                 sig_short[i] = 1
-                confirm_type[i] = "BEAR_ENGULF" if bear_engulf else "SHOOT_STAR"
+                if cp2_bear:
+                    confirm_type[i] = "2CP_BEAR_R_R" if pc < po else "2CP_BEAR_G_R"
+                else:
+                    confirm_type[i] = "1CP_BEAR_RED" if c <= o else "1CP_BEAR_GREEN"
                 last_sig_short = i
                 sig_fired = True
 
@@ -415,12 +468,18 @@ def calc_sl_tp(row, prev_row, side: str):
         return None
     atr = float(row["atr_14"]) if "atr_14" in row and pd.notna(row["atr_14"]) else entry * 0.002
     buffer = max(atr * SL_BUFFER_ATR, entry * 0.0003)
+    ctype = str(row.get("confirm_type", ""))
+    is_1cp = ctype.startswith("1CP")
 
+    # 1 CP: sirf confirmation candle ke wick par SL
+    # 2 CP: dono candles (Candle 1 & Candle 2) ke extreme wick par SL
     if side == "LONG":
-        raw_sl = min(float(row["low"]), float(prev_row["low"])) - buffer
+        ref_low = float(row["low"]) if is_1cp else min(float(row["low"]), float(prev_row["low"]))
+        raw_sl = ref_low - buffer
         raw_dist = entry - raw_sl
     else:
-        raw_sl = max(float(row["high"]), float(prev_row["high"])) + buffer
+        ref_high = float(row["high"]) if is_1cp else max(float(row["high"]), float(prev_row["high"]))
+        raw_sl = ref_high + buffer
         raw_dist = raw_sl - entry
 
     min_dist = entry * MIN_SL_PCT
