@@ -1,4 +1,5 @@
 name: Live Paper Bot
+
 on:
   workflow_dispatch:
 
@@ -14,18 +15,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+
       - run: pip install -q -r requirements.txt
+
       - name: Run Live Paper Bot
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python live_bot.py
+
       - name: Save trades and state
+        if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add trades_log.csv state.json
+          for f in trades_log_5m.csv state_5m.json; do
+            if [ -f "$f" ]; then
+              git add -f "$f"
+            fi
+          done
           git diff --cached --quiet || (git commit -m "Update paper trades" && git pull --rebase && git push)
