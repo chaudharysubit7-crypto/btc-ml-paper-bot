@@ -6,7 +6,7 @@ import pandas as pd
 import ccxt
 
 # ==========================================================
-# CORE STRATEGY & RISK SETTINGS
+# CORE STRATEGY & RISK SETTINGS (NO FEES / ONLY 2 CP)
 # ==========================================================
 SYMBOL = "BTC/USD"
 TIMEFRAME = "5m"
@@ -34,34 +34,24 @@ QFL_MAX = 1.08                # Matched move ratio max
 LEG_REV_ATR_MULT = 1.25       # Leg reversal detection sensitivity
 COOLDOWN_BARS = 3             # Lagatar duplicate signals rokne ke liye
 
-# MMC 1 CP & 2 CP Confirmation Settings (MMC_CP_Confirmations.pdf)
+# MMC Confirmation Mode: ONLY 2 CP active (1 CP disabled)
+ENABLE_1CP = False
+
+# 1 CP settings (sirf tab use honge agar ENABLE_1CP = True kiya jaye)
 CP1_MIN_WICK_TO_BODY = 0.75   # Rejection wick >= 0.75x candle body
 CP1_MIN_WICK_PCT = 0.35       # Dominant wick >= 35% of candle range
 CP1_MAX_OPP_WICK_PCT = 0.18   # Opposite wick <= 18% of candle range
 CP1_MIN_BODY_PCT = 0.12       # Solid body >= 12% of range (pure doji filter)
 
+# 2 CP settings (active)
 CP2_ENGULF_MULT = 1.05        # Candle 2 body >= 1.05x Candle 1 body
 CP2_MIN_BODY_PCT = 0.50       # Candle 2 solid body >= 50% of range
 CP2_STRICT_WICK_BREAK = True  # True: close Candle 1 ke wick ke paar (False: body ke paar)
 
-# Stop Loss Clamps
+# Stop Loss Clamps (micro-SL noise aur extreme leverage se bachne ke liye)
 SL_BUFFER_ATR = 0.20
-MIN_SL_PCT = 0.0025           # Min 0.25% SL distance (CoinSwitch fee guard)
+MIN_SL_PCT = 0.0025           # Min 0.25% SL distance
 MAX_SL_PCT = 0.0150           # Max 1.50% SL distance
-
-# ==========================================================
-# COINSWITCH PRO BTC FUTURES FEE SETTINGS (2026 base rates)
-# ==========================================================
-COINSWITCH_MAKER_FEE = 0.00024   # 0.024% per side
-COINSWITCH_TAKER_FEE = 0.00065   # 0.065% per side
-GST_RATE = 0.18                  # 18% GST on exchange service fees
-INCLUDE_GST = True
-SLIPPAGE_RT_PCT = 0.0002         # 0.02% round-trip slippage buffer (0.0 to disable)
-
-# Options: "maker_taker" (limit entry + SL/market exit)
-#          "taker_taker" (market entry + market/SL exit)
-#          "maker_maker" (limit entry + limit exit)
-COINSWITCH_EXEC_MODE = "maker_taker"
 
 FEATURE_COLS = [
     "engulf_mult", "rsi_14", "body_ratio", "hour_utc",
@@ -69,32 +59,6 @@ FEATURE_COLS = [
     "cur_leg_bars", "bias_1h", "bias_4h", "atr_pct",
     "ema_dist_pct", "wick_ratio",
 ]
-
-
-def get_coinswitch_rt_fee_pct(mode: str = COINSWITCH_EXEC_MODE, include_gst: bool = INCLUDE_GST) -> float:
-    if mode == "taker_taker":
-        base_rt = COINSWITCH_TAKER_FEE + COINSWITCH_TAKER_FEE
-    elif mode == "maker_taker":
-        base_rt = COINSWITCH_MAKER_FEE + COINSWITCH_TAKER_FEE
-    elif mode == "maker_maker":
-        base_rt = COINSWITCH_MAKER_FEE + COINSWITCH_MAKER_FEE
-    else:
-        raise ValueError(f"Unknown COINSWITCH_EXEC_MODE: {mode}")
-    return base_rt * (1.0 + GST_RATE) if include_gst else base_rt
-
-
-def calc_coinswitch_fee_r(
-    entry: float,
-    sl_dist: float,
-    mode: str = COINSWITCH_EXEC_MODE,
-    include_gst: bool = INCLUDE_GST,
-    slippage_rt: float = SLIPPAGE_RT_PCT,
-) -> float:
-    if entry <= 0 or sl_dist <= 0:
-        return 0.0
-    fee_rt = get_coinswitch_rt_fee_pct(mode=mode, include_gst=include_gst)
-    sl_pct = sl_dist / entry
-    return (fee_rt + slippage_rt) / sl_pct
 
 
 def send_telegram(message: str) -> bool:
@@ -291,7 +255,7 @@ def build_features_and_signals(df: pd.DataFrame, df_1h: pd.DataFrame, df_4h: pd.
     out["bias_1h"] = out["bias_1h"].fillna(0.0)
     out["bias_4h"] = out["bias_4h"].fillna(0.0)
 
-    # Body-to-Body $ Copy & Match + QFL + MMC 1 CP / 2 CP Confirmations
+    # Body-to-Body $ Copy & Match + QFL + MMC 2 CP Confirmations (1 CP disabled)
     opens = out["open"].to_numpy(dtype=float)
     closes = out["close"].to_numpy(dtype=float)
     highs = out["high"].to_numpy(dtype=float)
@@ -332,14 +296,14 @@ def build_features_and_signals(df: pd.DataFrame, df_1h: pd.DataFrame, df_4h: pd.
         u_wick_pct = u_wick / c_rng
         l_wick_pct = l_wick / c_rng
 
-        # ---- 1 CP Confirmations (Green ya Red dono body allowed) ----
-        cp1_bull = (
+        # ---- 1 CP Confirmations (disabled when ENABLE_1CP = False) ----
+        cp1_bull = ENABLE_1CP and (
             (c_body_pct >= CP1_MIN_BODY_PCT)
             and (l_wick >= CP1_MIN_WICK_TO_BODY * c_body)
             and (l_wick_pct >= CP1_MIN_WICK_PCT)
             and (u_wick_pct <= CP1_MAX_OPP_WICK_PCT)
         )
-        cp1_bear = (
+        cp1_bear = ENABLE_1CP and (
             (c_body_pct >= CP1_MIN_BODY_PCT)
             and (u_wick >= CP1_MIN_WICK_TO_BODY * c_body)
             and (u_wick_pct >= CP1_MIN_WICK_PCT)
@@ -471,7 +435,6 @@ def calc_sl_tp(row, prev_row, side: str):
     ctype = str(row.get("confirm_type", ""))
     is_1cp = ctype.startswith("1CP")
 
-    # 1 CP: sirf confirmation candle ke wick par SL
     # 2 CP: dono candles (Candle 1 & Candle 2) ke extreme wick par SL
     if side == "LONG":
         ref_low = float(row["low"]) if is_1cp else min(float(row["low"]), float(prev_row["low"]))
@@ -497,7 +460,6 @@ def calc_sl_tp(row, prev_row, side: str):
         tp1 = entry - TP1_RR * sl_dist
         tp2 = entry - TP2_RR * sl_dist
 
-    fee_r = calc_coinswitch_fee_r(entry, sl_dist)
     return {
         "entry": entry,
         "sl": sl,
@@ -505,7 +467,6 @@ def calc_sl_tp(row, prev_row, side: str):
         "tp2": tp2,
         "tp2_rr": TP2_RR,
         "sl_dist": sl_dist,
-        "fee_r": fee_r,
     }
 
 
@@ -517,10 +478,10 @@ def simulate_trade_outcome(
     tp1: float,
     tp2: float,
     sl_dist: float,
-    fee_r: float,
 ) -> dict:
+    # Pure price-action R (no fee / no GST / no slippage deducted)
     if future.empty or sl_dist <= 0:
-        return {"target_1to2": 0, "net_r": -fee_r, "status": "TIMEOUT", "max_r": 0.0}
+        return {"target_1to2": 0, "net_r": 0.0, "status": "TIMEOUT", "max_r": 0.0}
 
     sl_curr = float(sl)
     be_active = False
@@ -574,10 +535,9 @@ def simulate_trade_outcome(
         realized_r += rem_weight * rem_r
         status = "WIN_TP1_TIMEOUT" if tp1_hit else "TIMEOUT"
 
-    net_r = realized_r - fee_r
     return {
         "target_1to2": int(tp1_hit),
-        "net_r": round(net_r, 4),
+        "net_r": round(realized_r, 4),
         "status": status,
         "max_r": round(max_r, 4),
     }
