@@ -7,6 +7,7 @@ from datetime import datetime, timezone, timedelta
 from strategy import (
     SYMBOL, TIMEFRAME, TF_MINUTES, TP1_RR, TP1_CLOSE_PCT, BE_TRIGGER_R, BE_LOCK_R,
     RUNNER_LOCK_R, LOOKAHEAD_BARS, FEATURE_COLS, STARTING_BALANCE,
+    COINSWITCH_EXEC_MODE, get_coinswitch_rt_fee_pct,
     get_exchange, fetch_ohlcv_df, build_features_and_signals,
     calc_sl_tp, get_stage_plan, send_telegram
 )
@@ -212,7 +213,7 @@ def update_open_trades(trades, closed_df, state):
                 send_telegram(
                     f"PAPER RESULT [{status}] - {SYMBOL} {TIMEFRAME} {side}\n"
                     f"Entry: {entry:.2f} -> Exit: {exit_price:.2f} | Max Seen: {max_r:.2f}R\n"
-                    f"Net (after est. fees): {net_r:+.2f}R ({pnl_usd:+.2f} USD)\n"
+                    f"Net (CoinSwitch {COINSWITCH_EXEC_MODE} fees): {net_r:+.2f}R ({pnl_usd:+.2f} USD)\n"
                     f"Balance: ${state['balance']:.2f} | Stage {new_st['stage']} ({new_st['phase']}){promo}"
                 )
     return trades
@@ -250,6 +251,10 @@ def main():
 
         df_1h = fetch_ohlcv_df(ex, SYMBOL, "1h", limit=150)
         df_4h = fetch_ohlcv_df(ex, SYMBOL, "4h", limit=150)
+        if len(df_1h) < 30 or len(df_4h) < 15:
+            notify_disconnect(state, f"Insufficient HTF candles (1h={len(df_1h)}, 4h={len(df_4h)})")
+            return
+
         full = build_features_and_signals(df, df_1h, df_4h)
 
         now_utc = pd.Timestamp.now(tz="UTC").tz_localize(None)
@@ -261,9 +266,7 @@ def main():
             notify_disconnect(state, "Not enough closed candles received")
             return
 
-        # Agar pehle disconnect hua tha toh ek baar reconnect alert bhejein
         notify_reconnect_if_needed(state)
-
         trades = update_open_trades(trades, closed_df, state)
 
         last_checked_str = state.get("last_checked_ts", "")
@@ -334,10 +337,9 @@ def main():
                         if trades.empty:
                             trades = pd.DataFrame([new_row], columns=COLS)
                         else:
-                            trades = pd.concat([trades, pd.DataFrame([new_row])], ignore_index=True)
+                            trades = pd.concat([trades, pd.DataFrame([new_row], columns=COLS)], ignore_index=True)
                         new_signals_count += 1
 
-                        # Sirf actual TAKE trade par hi Telegram alert bhejein (SKIP silent rahega)
                         if decision == "TAKE":
                             delay_note = f" | Delay: {age_min:.0f}m" if age_min >= 5 else ""
                             send_telegram(
@@ -346,7 +348,7 @@ def main():
                                 f"Setup: {row['confirm_type']} | Matched Move: ${row['matched_h_usd']:.1f} (QFL {row['qfl_ratio']*100:.1f}%)\n"
                                 f"Entry: {plan['entry']:.2f} | SL: {plan['sl']:.2f} (${plan['sl_dist']:.1f})\n"
                                 f"BE Trigger (+1R) -> TP1 (1:2): {plan['tp1']:.2f} | TP2 (1:{plan['tp2_rr']:.1f}): {plan['tp2']:.2f}\n"
-                                f"{mode_tag} | Est Fee: {plan['fee_r']:.2f}R\n"
+                                f"{mode_tag} | CoinSwitch Fee ({COINSWITCH_EXEC_MODE}): {plan['fee_r']:.2f}R\n"
                                 f"7-Stage: Stage {st['stage']} ({st['phase']}) | Risk: ${st['risk_usd']:.2f} | Ref Lot: {st['lot_ref']} | BTC Qty: {btc_qty:.4f}"
                             )
 
@@ -355,11 +357,11 @@ def main():
         if new_signals_count > 0:
             trades = update_open_trades(trades, closed_df, state)
 
-        # Daily IST Summary Report (din me 1 baar) + First-run Connected alert
         today_ist = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d")
         if is_first_run or today_ist != state.get("last_report_date", ""):
             st = get_stage_plan(state["balance"])
             open_cnt = int((trades["status"] == "OPEN").sum()) if not trades.empty else 0
+            fee_rt_pct = get_coinswitch_rt_fee_pct() * 100.0
             header = (
                 f"MMC {TIMEFRAME} GITHUB 24/7 CONNECTED ({today_ist} IST) - {SYMBOL}"
                 if is_first_run
@@ -368,6 +370,7 @@ def main():
             report = "\n".join([
                 header,
                 f"Models: {list(models.keys()) if models else 'NONE (run Weekly Auto Retrain)'}",
+                f"Fees: CoinSwitch PRO BTC Futures ({COINSWITCH_EXEC_MODE}, RT={fee_rt_pct:.4f}%)",
                 format_stats("Raw (All)", trades),
                 format_stats("ML (TAKE)", trades[trades["decision"] == "TAKE"] if not trades.empty else trades),
                 f"Open Virtual Trades: {open_cnt}",
