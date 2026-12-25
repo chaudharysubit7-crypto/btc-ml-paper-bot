@@ -12,7 +12,7 @@ from strategy import (
     calc_sl_tp, get_stage_plan, send_telegram
 )
 
-THRESHOLD = 0.52
+THRESHOLD = 0.35
 MAX_OPEN_TRADES = 1
 MAX_CATCHUP_BARS = 24
 MAX_ENTRY_DELAY_MIN = 20
