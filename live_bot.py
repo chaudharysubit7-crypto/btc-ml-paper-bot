@@ -5,8 +5,9 @@ import pandas as pd
 
 from datetime import datetime, timezone, timedelta
 from strategy import (
-    SYMBOL, TIMEFRAME, TF_MINUTES, TP1_RR, TP1_CLOSE_PCT, BE_TRIGGER_R, BE_LOCK_R,
-    RUNNER_LOCK_R, LOOKAHEAD_BARS, FEATURE_COLS, STARTING_BALANCE,
+    SYMBOL, TIMEFRAME, TF_MINUTES, TARGET_RR, TRAIL_LOCK_R,
+    TRAIL_AFTER_2R_GAP_R, HARD_TP_RR, LOOKAHEAD_BARS, FEATURE_COLS,
+    STARTING_BALANCE, MAX_REF_MOVES, MAX_COPIES_PER_MOVE,
     get_exchange, fetch_ohlcv_df, build_features_and_signals,
     calc_sl_tp, get_stage_plan, send_telegram
 )
@@ -22,14 +23,18 @@ TRADES_FILE = os.path.join(STORAGE_DIR, "trades_log_5m.csv")
 STATE_FILE = os.path.join(STORAGE_DIR, "state_5m.json")
 
 COLS = [
-    "id", "entry_time", "last_bar_ts", "side", "confirm_type",
-    "entry", "sl", "sl_curr", "tp1", "tp2", "sl_dist",
+    "id", "entry_time", "last_bar_ts", "side", "trend_state", "confirm_type",
+    "ref_move_id", "ref_move_uses",
+    "entry", "sl", "sl_curr", "tp", "trail_sl", "sl_dist",
     "qfl_ratio", "matched_h_usd", "confidence", "decision",
     "stage", "risk_usd", "btc_qty",
-    "be_active", "tp1_hit", "realized_r", "rem_weight", "max_r",
+    "trail_active", "tp_hit", "max_r",
     "status", "exit_time", "exit_price", "net_r", "pnl_usd", "bars_held"
 ]
-STR_COLS = ["id", "entry_time", "last_bar_ts", "side", "confirm_type", "decision", "status", "exit_time"]
+STR_COLS = [
+    "id", "entry_time", "last_bar_ts", "side", "trend_state",
+    "confirm_type", "ref_move_id", "decision", "status", "exit_time"
+]
 
 
 def load_state():
@@ -105,21 +110,21 @@ def update_open_trades(trades, closed_df, state):
             continue
 
         side = t["side"]
+        is_long = (side == "LONG")
         entry = float(t["entry"])
         sl_curr = float(t["sl_curr"])
-        tp1, tp2 = float(t["tp1"]), float(t["tp2"])
+        tp = float(t["tp"])
         sl_dist = float(t["sl_dist"])
         risk_usd = float(t["risk_usd"])
-        be_active = bool(int(t["be_active"]))
-        tp1_hit = bool(int(t["tp1_hit"]))
-        realized_r = float(t["realized_r"])
-        rem_weight = float(t["rem_weight"])
+        trail_active = bool(int(t["trail_active"]))
+        tp_hit = bool(int(t["tp_hit"]))
         max_r = float(t["max_r"])
         bars_held = int(t["bars_held"])
         is_take = (t["decision"] == "TAKE")
 
         closed_now = False
         status = "OPEN"
+        realized_r = 0.0
         exit_price = 0.0
         exit_time = ""
 
@@ -127,58 +132,71 @@ def update_open_trades(trades, closed_df, state):
             ts_str = str(f["timestamp"])
             lo, hi, cl = float(f["low"]), float(f["high"]), float(f["close"])
             bars_held += 1
-            fav_r = ((hi - entry) / sl_dist) if side == "LONG" else ((entry - lo) / sl_dist)
+            fav_r = ((hi - entry) / sl_dist) if is_long else ((entry - lo) / sl_dist)
             if fav_r > max_r:
                 max_r = fav_r
 
-            sl_touched = (lo <= sl_curr) if side == "LONG" else (hi >= sl_curr)
+            # 1. Conservative SL hit check pehle
+            sl_touched = (lo <= sl_curr) if is_long else (hi >= sl_curr)
             if sl_touched:
-                exit_r = ((sl_curr - entry) / sl_dist) if side == "LONG" else ((entry - sl_curr) / sl_dist)
-                realized_r += rem_weight * exit_r
-                status = "WIN_TP1_BE" if tp1_hit else ("BE" if be_active else "LOSS")
+                realized_r = ((sl_curr - entry) / sl_dist) if is_long else ((entry - sl_curr) / sl_dist)
+                status = "WIN_TRAIL" if trail_active else "LOSS"
                 exit_price, exit_time = sl_curr, ts_str
                 closed_now = True
                 break
 
-            if tp1_hit:
-                tp2_touched = (hi >= tp2) if side == "LONG" else (lo <= tp2)
-                if tp2_touched:
-                    realized_r += rem_weight * (abs(tp2 - entry) / sl_dist)
-                    status = "WIN_RUNNER"
-                    exit_price, exit_time = tp2, ts_str
+            # 2. Optional hard TP close (sirf jab HARD_TP_RR set ho)
+            if HARD_TP_RR is not None and fav_r >= HARD_TP_RR:
+                tp_hit = True
+                realized_r = float(HARD_TP_RR)
+                status = "WIN_TP"
+                exit_price = (entry + HARD_TP_RR * sl_dist) if is_long else (entry - HARD_TP_RR * sl_dist)
+                exit_time = ts_str
+                closed_now = True
+                break
+
+            # 3. Target 1:2 touch -> SL trail to 1:1.8
+            if (not trail_active) and (fav_r >= TARGET_RR):
+                trail_active = True
+                tp_hit = True
+                lock_r = max(TRAIL_LOCK_R, fav_r - TRAIL_AFTER_2R_GAP_R) if TRAIL_AFTER_2R_GAP_R > 0 else TRAIL_LOCK_R
+                new_sl = (entry + lock_r * sl_dist) if is_long else (entry - lock_r * sl_dist)
+                sl_curr = max(sl_curr, new_sl) if is_long else min(sl_curr, new_sl)
+                if is_take:
+                    send_telegram(
+                        f"TARGET 1:{TARGET_RR:.0f} HIT - {SYMBOL} {TIMEFRAME} {side}\n"
+                        f"TP Zone {tp:.2f} reached! SL trailed to 1:{lock_r:.2f} ({sl_curr:.2f})\n"
+                        f"Entry: {entry:.2f} | Trade running with profit locked"
+                    )
+                if (cl <= sl_curr) if is_long else (cl >= sl_curr):
+                    realized_r = ((sl_curr - entry) / sl_dist) if is_long else ((entry - sl_curr) / sl_dist)
+                    status = "WIN_TRAIL"
+                    exit_price, exit_time = sl_curr, ts_str
                     closed_now = True
                     break
-            else:
-                tp1_touched = (hi >= tp1) if side == "LONG" else (lo <= tp1)
-                if tp1_touched:
-                    tp1_hit = True
-                    be_active = True
-                    realized_r += TP1_CLOSE_PCT * TP1_RR
-                    rem_weight = 1.0 - TP1_CLOSE_PCT
-                    sl_curr = entry + RUNNER_LOCK_R * sl_dist if side == "LONG" else entry - RUNNER_LOCK_R * sl_dist
-                    if is_take:
-                        send_telegram(
-                            f"TP1 (1:2) HIT - {SYMBOL} {TIMEFRAME} {side}\n"
-                            f"{int(TP1_CLOSE_PCT*100)}% booked at {tp1:.2f} (+{realized_r:.2f}R safe)\n"
-                            f"Runner active toward TP2: {tp2:.2f} | Runner SL: {sl_curr:.2f}"
-                        )
-                    if rem_weight <= 1e-9:
-                        status, exit_price, exit_time = "WIN_TP1", tp1, ts_str
-                        closed_now = True
-                        break
-                elif not be_active and fav_r >= BE_TRIGGER_R:
-                    be_active = True
-                    sl_curr = entry + BE_LOCK_R * sl_dist if side == "LONG" else entry - BE_LOCK_R * sl_dist
-                    if is_take:
-                        send_telegram(
-                            f"BREAKEVEN ACTIVE (+{BE_TRIGGER_R:.1f}R) - {SYMBOL} {TIMEFRAME} {side}\n"
-                            f"SL shifted to {sl_curr:.2f} (Entry: {entry:.2f})"
-                        )
 
+            # 4. Optional dynamic trail after 1:2
+            elif trail_active and TRAIL_AFTER_2R_GAP_R > 0:
+                lock_r = max(TRAIL_LOCK_R, max_r - TRAIL_AFTER_2R_GAP_R)
+                new_sl = (entry + lock_r * sl_dist) if is_long else (entry - lock_r * sl_dist)
+                if (is_long and new_sl > sl_curr + 0.01) or ((not is_long) and new_sl < sl_curr - 0.01):
+                    sl_curr = new_sl
+                    if is_take:
+                        send_telegram(
+                            f"SL TRAILED UP - {SYMBOL} {TIMEFRAME} {side}\n"
+                            f"New SL: {sl_curr:.2f} (1:{lock_r:.2f} locked | Peak: {max_r:.2f}R)"
+                        )
+                if (cl <= sl_curr) if is_long else (cl >= sl_curr):
+                    realized_r = ((sl_curr - entry) / sl_dist) if is_long else ((entry - sl_curr) / sl_dist)
+                    status = "WIN_TRAIL"
+                    exit_price, exit_time = sl_curr, ts_str
+                    closed_now = True
+                    break
+
+            # 5. Max hold timeout
             if bars_held >= LOOKAHEAD_BARS:
-                rem_r = ((cl - entry) / sl_dist) if side == "LONG" else ((entry - cl) / sl_dist)
-                realized_r += rem_weight * rem_r
-                status = "WIN_TP1_TIMEOUT" if tp1_hit else "TIMEOUT"
+                realized_r = ((cl - entry) / sl_dist) if is_long else ((entry - cl) / sl_dist)
+                status = "WIN_TARGET_TIMEOUT" if tp_hit else "TIMEOUT"
                 exit_price, exit_time = cl, ts_str
                 closed_now = True
                 break
@@ -186,10 +204,8 @@ def update_open_trades(trades, closed_df, state):
             trades.at[idx, "last_bar_ts"] = ts_str
 
         trades.at[idx, "sl_curr"] = round(sl_curr, 2)
-        trades.at[idx, "be_active"] = int(be_active)
-        trades.at[idx, "tp1_hit"] = int(tp1_hit)
-        trades.at[idx, "realized_r"] = round(realized_r, 4)
-        trades.at[idx, "rem_weight"] = round(rem_weight, 4)
+        trades.at[idx, "trail_active"] = int(trail_active)
+        trades.at[idx, "tp_hit"] = int(tp_hit)
         trades.at[idx, "max_r"] = round(max_r, 3)
         trades.at[idx, "bars_held"] = bars_held
 
@@ -225,14 +241,13 @@ def format_stats(label, sub):
     if closed.empty:
         return f"{label}: 0 closed"
     cnt = len(closed)
-    tp1_hits = int((closed["tp1_hit"].astype(int) == 1).sum())
-    runners = int((closed["status"] == "WIN_RUNNER").sum())
-    bes = int((closed["status"] == "BE").sum())
+    tp_hits = int((closed["tp_hit"].astype(int) == 1).sum())
+    trails = int((closed["status"] == "WIN_TRAIL").sum())
     losses = int((closed["status"] == "LOSS").sum())
     net_r = float(closed["net_r"].astype(float).sum())
     return (
-        f"{label}: {cnt} tr | 1:2={tp1_hits} ({tp1_hits/cnt*100:.1f}%) | "
-        f"Run={runners} | BE={bes} | L={losses} | Total={net_r:+.2f}R"
+        f"{label}: {cnt} tr | 1:{TARGET_RR:.0f}+={tp_hits} ({tp_hits/cnt*100:.1f}%) | "
+        f"Trail={trails} | L={losses} | Total={net_r:+.2f}R"
     )
 
 
@@ -243,7 +258,7 @@ def main():
 
     try:
         ex = get_exchange()
-        df = fetch_ohlcv_df(ex, SYMBOL, TIMEFRAME, total_candles=900, limit=300)
+        df = fetch_ohlcv_df(ex, SYMBOL, TIMEFRAME, total_candles=1200, limit=300)
         if len(df) < 120:
             notify_disconnect(state, f"Exchange returned only {len(df)} bars")
             return
@@ -318,17 +333,19 @@ def main():
                         btc_qty = st["risk_usd"] / plan["sl_dist"]
                         new_row = {
                             "id": trade_id, "entry_time": bar_ts_str, "last_bar_ts": bar_ts_str,
-                            "side": side, "confirm_type": str(row["confirm_type"]),
+                            "side": side, "trend_state": str(row["trend_state"]),
+                            "confirm_type": str(row["confirm_type"]),
+                            "ref_move_id": str(row["ref_move_id"]),
+                            "ref_move_uses": int(row["ref_move_uses"]),
                             "entry": round(plan["entry"], 2), "sl": round(plan["sl"], 2),
-                            "sl_curr": round(plan["sl"], 2), "tp1": round(plan["tp1"], 2),
-                            "tp2": round(plan["tp2"], 2), "sl_dist": round(plan["sl_dist"], 2),
+                            "sl_curr": round(plan["sl"], 2), "tp": round(plan["tp"], 2),
+                            "trail_sl": round(plan["trail_sl"], 2), "sl_dist": round(plan["sl_dist"], 2),
                             "qfl_ratio": round(float(row["qfl_ratio"]), 4),
                             "matched_h_usd": round(float(row["matched_h_usd"]), 2),
                             "confidence": round(conf, 4), "decision": decision,
                             "stage": st["stage"], "risk_usd": st["risk_usd"],
                             "btc_qty": round(btc_qty, 5),
-                            "be_active": 0, "tp1_hit": 0, "realized_r": 0.0,
-                            "rem_weight": 1.0, "max_r": 0.0,
+                            "trail_active": 0, "tp_hit": 0, "max_r": 0.0,
                             "status": "OPEN", "exit_time": "", "exit_price": 0.0,
                             "net_r": 0.0, "pnl_usd": 0.0, "bars_held": 0,
                         }
@@ -342,13 +359,16 @@ def main():
                             delay_note = f" | Delay: {age_min:.0f}m" if age_min >= 5 else ""
                             notional_usd = btc_qty * plan["entry"]
                             eff_lev = notional_usd / max(1.0, float(state["balance"]))
+                            ctype_str = str(row["confirm_type"])
+                            conf_label = f"{ctype_str} (Rejection)" if ctype_str.startswith("1CP") else ctype_str
+                            copy_src = "Supply Copy" if side == "LONG" else "Demand Copy"
                             send_telegram(
                                 f"PAPER TRADE [TAKE {side}] - {SYMBOL} ({TIMEFRAME}){delay_note}\n"
-                                f"Candle (UTC): {bar_ts_str}\n"
-                                f"Setup: {row['confirm_type']} | Matched Move: ${row['matched_h_usd']:.1f} (QFL {row['qfl_ratio']*100:.1f}%)\n"
+                                f"Candle (UTC): {bar_ts_str} | Trend: {row['trend_state']} ({copy_src})\n"
+                                f"Setup: {conf_label} | Move {row['ref_move_id']} (${row['matched_h_usd']:.1f}) | Copy {int(row['ref_move_uses'])}/{MAX_COPIES_PER_MOVE} | Wick QFL: {row['qfl_ratio']*100:.1f}%\n"
                                 f"Entry: {plan['entry']:.2f} | SL: {plan['sl']:.2f} (${plan['sl_dist']:.1f})\n"
-                                f"BE Trigger (+1R) -> TP1 (1:2): {plan['tp1']:.2f} | TP2 (1:{plan['tp2_rr']:.1f}): {plan['tp2']:.2f}\n"
-                                f"{mode_tag} | Only 2 CP | No Fee\n"
+                                f"Target (1:{TARGET_RR:.0f}): {plan['tp']:.2f} -> Trail SL (1:{TRAIL_LOCK_R:.1f}): {plan['trail_sl']:.2f}\n"
+                                f"{mode_tag} | No Fee\n"
                                 f"Stage {st['stage']} ({st['phase']}) [{st['lot_mode']}] | Risk: ${st['risk_usd']:.2f} ({st['risk_pct']:.1f}%, range {st['risk_range']})\n"
                                 f"Ref Lot: {st['lot_ref']} (Eq: {st['eq_lot']:.2f} lot) | BTC Qty: {btc_qty:.5f} | Notional: ${notional_usd:.0f} (~{eff_lev:.1f}x)"
                             )
@@ -362,6 +382,7 @@ def main():
         if is_first_run or today_ist != state.get("last_report_date", ""):
             st = get_stage_plan(state["balance"])
             open_cnt = int((trades["status"] == "OPEN").sum()) if not trades.empty else 0
+            last_trend = str(closed_df.iloc[-1]["trend_state"])
             header = (
                 f"MMC {TIMEFRAME} GITHUB 24/7 CONNECTED ({today_ist} IST) - {SYMBOL}"
                 if is_first_run
@@ -370,7 +391,7 @@ def main():
             report = "\n".join([
                 header,
                 f"Models: {list(models.keys()) if models else 'NONE (run Weekly Auto Retrain)'}",
-                "Mode: Only 2 CP | Fees: OFF (Pure Price Action R)",
+                f"Rules: Last {MAX_REF_MOVES} BodyCopy/WickMatch (max {MAX_COPIES_PER_MOVE}x) | 2CP+1CP | Trend Only ({last_trend}) | 1:{TARGET_RR:.0f}->1:{TRAIL_LOCK_R:.1f} | Fees: OFF",
                 format_stats("Raw (All)", trades),
                 format_stats("ML (TAKE)", trades[trades["decision"] == "TAKE"] if not trades.empty else trades),
                 f"Open Virtual Trades: {open_cnt}",
@@ -385,8 +406,9 @@ def main():
         last_close = float(closed_df.iloc[-1]["close"])
         open_all = int((trades["status"] == "OPEN").sum()) if not trades.empty else 0
         print(
-            f"[{state['last_checked_ts']}] Scanned={len(candidate_positions)} bars | "
-            f"NewSignals={new_signals_count} | Close={last_close:.2f} | Open={open_all} | Bal=${state['balance']:.2f}"
+            f"[{state['last_checked_ts']}] Trend={closed_df.iloc[-1]['trend_state']} | "
+            f"Scanned={len(candidate_positions)} bars | NewSignals={new_signals_count} | "
+            f"Close={last_close:.2f} | Open={open_all} | Bal=${state['balance']:.2f}"
         )
 
     except Exception as e:
