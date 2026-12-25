@@ -7,12 +7,13 @@ import lightgbm as lgb
 
 from strategy import (
     SYMBOL, TIMEFRAME, LOOKAHEAD_BARS, FEATURE_COLS, STARTING_BALANCE,
+    TARGET_RR, TRAIL_LOCK_R, MAX_REF_MOVES, MAX_COPIES_PER_MOVE,
     get_exchange, fetch_ohlcv_df, build_features_and_signals,
     calc_sl_tp, simulate_trade_outcome, get_stage_plan, send_telegram
 )
 
 TRAIN_DAYS = 90        # 90 x 288 = ~25,920 5m candles (~3 months)
-THRESHOLD = 0.52       # 1:2 RR + BE par AI filter cutoff
+THRESHOLD = 0.52       # Zaroorat ho toh 0.35-0.40 par tune karein (1:2 baseline ~30-35%)
 MODEL_DIR = os.getenv("BOT_STORAGE_DIR", ".")
 
 
@@ -29,11 +30,11 @@ def label_side(df, side):
             continue
         future = df.iloc[i + 1 : i + 1 + LOOKAHEAD_BARS]
         res = simulate_trade_outcome(
-            future, side, plan["entry"], plan["sl"], plan["tp1"], plan["tp2"],
-            plan["sl_dist"]
+            future, side, plan["entry"], plan["sl"], plan["sl_dist"]
         )
         item = {c: float(row[c]) for c in FEATURE_COLS}
-        item["target"] = res["target_1to2"]      # 1 = TP1 (1:2) hit before SL
+        item["confirm_type"] = str(row["confirm_type"])
+        item["target"] = res["target_1to2"]      # 1 = 1:2 reached before SL
         item["net_r"] = res["net_r"]             # Pure price-action R (no fees)
         item["status"] = res["status"]
         item["max_r"] = res["max_r"]
@@ -46,22 +47,23 @@ def _format_stats_block(title, sub, unit_risk_usd):
         return f"• {title}: 0 trades (sab skip hue)"
 
     cnt = len(sub)
-    tp1_hits = int((sub["target"] == 1).sum())
-    runners = int((sub["status"] == "WIN_RUNNER").sum())
-    bes = int((sub["status"] == "BE").sum())
+    tp_hits = int((sub["target"] == 1).sum())
+    trail_exits = int((sub["status"] == "WIN_TRAIL").sum())
     losses = int((sub["status"] == "LOSS").sum())
-    timeouts = int((sub["status"] == "TIMEOUT").sum())
+    timeouts = int(sub["status"].isin(["TIMEOUT", "WIN_TARGET_TIMEOUT"]).sum())
+    cp2_cnt = int(sub["confirm_type"].astype(str).str.startswith("2CP").sum())
+    cp1_cnt = cnt - cp2_cnt
 
     total_r = float(sub["net_r"].sum())
     usd_est = total_r * unit_risk_usd
 
-    line_mid = f"  ➖ Breakeven: {bes} | ❌ Loss: {losses}"
+    line_mid = f"  🔒 Trail Exit: {trail_exits} | ❌ Loss: {losses}"
     if timeouts > 0:
         line_mid += f" | ⏳ Timeout: {timeouts}"
 
     return "\n".join([
-        f"• {title}: {cnt} trades",
-        f"  ✅ Target Hit (1:2+): {tp1_hits} ({tp1_hits / cnt * 100:.1f}%) [{runners} Runner]",
+        f"• {title}: {cnt} trades (2CP={cp2_cnt}, 1CP={cp1_cnt})",
+        f"  ✅ Target Hit (1:{TARGET_RR:.0f}+): {tp_hits} ({tp_hits / cnt * 100:.1f}%)",
         line_mid,
         f"  🏁 Total (No Fee): {total_r:+.2f}R (≈ {usd_est:+.2f} USD @ ${unit_risk_usd:.0f}/trade)",
     ])
@@ -75,7 +77,7 @@ def train_one_side(df, side, unit_risk_usd):
     data = label_side(df, side)
     if len(data) < 40:
         return (
-            f"{header} — skip (sirf {len(data)} 2 CP setups mile; kam se kam 40 chahiye)",
+            f"{header} — skip (sirf {len(data)} Trend-QFL setups mile; kam se kam 40 chahiye)",
             None,
         )
 
@@ -182,7 +184,7 @@ def main():
         "\n".join([
             f"📊 Weekly Bot Report ({SYMBOL} {TIMEFRAME})",
             f"🕒 {now_ist}",
-            "⚙️ Mode: Only 2 CP | Fees: OFF (Pure Price Action R)",
+            f"⚙️ Rules: BodyCopy/WickMatch (Last {MAX_REF_MOVES}, max {MAX_COPIES_PER_MOVE}x) | 2CP+1CP | Trend Only | 1:{TARGET_RR:.0f}->Trail 1:{TRAIL_LOCK_R:.1f} | Fees: OFF",
         ]),
         long_block,
         short_block,
@@ -196,7 +198,8 @@ def main():
             {
                 "last_retrain": report,
                 "fee_model": "none",
-                "confirm_mode": "2CP_ONLY",
+                "confirm_mode": "2CP_PLUS_1CP_TREND_QFL",
+                "trail_rule": f"{TARGET_RR}R->{TRAIL_LOCK_R}R",
                 "last_retrain_utc": datetime.now(timezone.utc).isoformat(),
             },
             f,
