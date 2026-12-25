@@ -2,19 +2,21 @@ import os
 import json
 from datetime import datetime, timezone, timedelta
 import joblib
+import numpy as np
 import pandas as pd
 import lightgbm as lgb
 
 from strategy import (
-    SYMBOL, TIMEFRAME, LOOKAHEAD_BARS, FEATURE_COLS, STARTING_BALANCE,
-    TARGET_RR, TRAIL_LOCK_R, MAX_REF_MOVES, MAX_COPIES_PER_MOVE,
+    STRATEGY_VERSION, SYMBOL, TIMEFRAME, BOT_MODE, EXIT_MODE,
+    LOOKAHEAD_BARS, FEATURE_COLS, STARTING_BALANCE,
+    TARGET_RR, TRAIL_LOCK_R, ML_THRESHOLD, USE_ML_FILTER,
     get_exchange, fetch_ohlcv_df, build_features_and_signals,
     calc_sl_tp, simulate_trade_outcome, get_stage_plan, send_telegram
 )
 
-TRAIN_DAYS = 90        # 90 x 288 = ~25,920 5m candles (~3 months)
-THRESHOLD = 0.35       # Zaroorat ho toh 0.35-0.40 par tune karein (1:2 baseline ~30-35%)
+TRAIN_DAYS = 90        # QFL_PLUS_CCP_TREND mode ho toh 180 kar lein
 MODEL_DIR = os.getenv("BOT_STORAGE_DIR", ".")
+META_PATH = os.path.join(MODEL_DIR, "model_meta_5m.json")
 
 
 def label_side(df, side):
@@ -34,8 +36,9 @@ def label_side(df, side):
         )
         item = {c: float(row[c]) for c in FEATURE_COLS}
         item["confirm_type"] = str(row["confirm_type"])
-        item["target"] = res["target_1to2"]      # 1 = 1:2 reached before SL
-        item["net_r"] = res["net_r"]             # Pure price-action R (no fees)
+        item["target"] = res["target_1to2"]
+        item["net_r"] = res["net_r"]
+        item["capped_r"] = min(float(res["net_r"]), float(TARGET_RR))
         item["status"] = res["status"]
         item["max_r"] = res["max_r"]
         rows.append(item)
@@ -48,28 +51,33 @@ def _format_stats_block(title, sub, unit_risk_usd):
 
     cnt = len(sub)
     tp_hits = int((sub["target"] == 1).sum())
-    trail_exits = int((sub["status"] == "WIN_TRAIL").sum())
+    wins = int(sub["status"].isin(["WIN_TP", "WIN_TRAIL"]).sum())
     losses = int((sub["status"] == "LOSS").sum())
     timeouts = int(sub["status"].isin(["TIMEOUT", "WIN_TARGET_TIMEOUT"]).sum())
-    cp2_cnt = int(sub["confirm_type"].astype(str).str.startswith("2CP").sum())
-    cp1_cnt = cnt - cp2_cnt
-
     total_r = float(sub["net_r"].sum())
+    best1_r = float(sub["net_r"].max())
+    no_out_r = total_r - best1_r if cnt > 1 else 0.0
     usd_est = total_r * unit_risk_usd
 
-    line_mid = f"  🔒 Trail Exit: {trail_exits} | ❌ Loss: {losses}"
+    top_pats = sub["confirm_type"].value_counts().head(3).to_dict()
+    pat_str = ", ".join(f"{k}={v}" for k, v in top_pats.items())
+
+    line_mid = f"  ✅ Wins: {wins} | ❌ Loss: {losses}"
     if timeouts > 0:
         line_mid += f" | ⏳ Timeout: {timeouts}"
 
-    return "\n".join([
-        f"• {title}: {cnt} trades (2CP={cp2_cnt}, 1CP={cp1_cnt})",
-        f"  ✅ Target Hit (1:{TARGET_RR:.0f}+): {tp_hits} ({tp_hits / cnt * 100:.1f}%)",
+    lines = [
+        f"• {title}: {cnt} trades ({pat_str})",
+        f"  🎯 Target Hit (1:{TARGET_RR:.0f}+): {tp_hits} ({tp_hits / cnt * 100:.1f}%)",
         line_mid,
-        f"  🏁 Total (No Fee): {total_r:+.2f}R (≈ {usd_est:+.2f} USD @ ${unit_risk_usd:.0f}/trade)",
-    ])
+        f"  🏁 Total (No Fee): {total_r:+.2f}R (≈ {usd_est:+.2f} USD @ ${unit_risk_usd:.0f}/tr)",
+    ]
+    if EXIT_MODE == "TRAIL_1_8" and cnt > 1:
+        lines.append(f"  🔎 Outlier Check: Best1={best1_r:+.2f}R | Bina Best1={no_out_r:+.2f}R")
+    return "\n".join(lines)
 
 
-def train_one_side(df, side, unit_risk_usd):
+def train_one_side(df, side, unit_risk_usd, old_version_matches):
     os.makedirs(MODEL_DIR, exist_ok=True)
     model_path = os.path.join(MODEL_DIR, f"model_{side.lower()}_5m.pkl")
     header = "🟢 BUY (LONG)" if side == "LONG" else "🔴 SELL (SHORT)"
@@ -77,7 +85,7 @@ def train_one_side(df, side, unit_risk_usd):
     data = label_side(df, side)
     if len(data) < 40:
         return (
-            f"{header} — skip (sirf {len(data)} Trend-QFL setups mile; kam se kam 40 chahiye)",
+            f"{header} — skip (sirf {len(data)} {BOT_MODE} setups mile; min 40 chahiye)",
             None,
         )
 
@@ -90,62 +98,71 @@ def train_one_side(df, side, unit_risk_usd):
             None,
         )
 
-    X_train, y_train = train_df[FEATURE_COLS], train_df["target"]
-    X_test = test_df[FEATURE_COLS]
-
     challenger = lgb.LGBMClassifier(
         n_estimators=160, learning_rate=0.04, max_depth=4,
         num_leaves=12, min_child_samples=10, subsample=0.85,
         colsample_bytree=0.85, random_state=42, verbose=-1
     )
-    challenger.fit(X_train, y_train)
+    challenger.fit(train_df[FEATURE_COLS], train_df["target"])
 
-    probs = challenger.predict_proba(X_test)[:, 1]
-    ml_sub = test_df[probs >= THRESHOLD]
+    probs = challenger.predict_proba(test_df[FEATURE_COLS])[:, 1]
+    ml_sub = test_df[probs >= ML_THRESHOLD]
     new_cnt = len(ml_sub)
-    new_r = float(ml_sub["net_r"].sum()) if new_cnt > 0 else None
+    new_cap_r = float(ml_sub["capped_r"].sum()) if new_cnt > 0 else None
+    new_raw_r = float(ml_sub["net_r"].sum()) if new_cnt > 0 else None
 
     should_save = True
     decision = "Pehla model save hua"
     if os.path.exists(model_path):
         try:
             champion = joblib.load(model_path)
-            old_probs = champion.predict_proba(X_test)[:, 1]
-            old_sub = test_df[old_probs >= THRESHOLD]
-            old_cnt = len(old_sub)
-            old_r = float(old_sub["net_r"].sum()) if old_cnt > 0 else None
-
-            if new_cnt < 3:
-                should_save = False
-                decision = f"Purana rakha (naye me sirf {new_cnt} trades)"
-            elif old_r is None:
-                if new_r > 0:
-                    decision = f"Update hua (Naya {new_r:+.2f}R vs Purana 0 trades)"
-                else:
-                    should_save = False
-                    decision = f"Purana rakha (Naya {new_r:+.2f}R loss me hai)"
-            elif new_r <= old_r:
-                should_save = False
-                decision = f"Purana rakha (Naya {new_r:+.2f}R vs Purana {old_r:+.2f}R)"
+            if (not old_version_matches) or (getattr(champion, "n_features_in_", -1) != len(FEATURE_COLS)):
+                decision = "Purana strategy/feature format alag tha -> naya save"
             else:
-                decision = f"Update hua (Naya {new_r:+.2f}R vs Purana {old_r:+.2f}R)"
+                old_probs = champion.predict_proba(test_df[FEATURE_COLS])[:, 1]
+                old_sub = test_df[old_probs >= ML_THRESHOLD]
+                old_cnt = len(old_sub)
+                old_cap_r = float(old_sub["capped_r"].sum()) if old_cnt > 0 else None
+
+                if new_cnt < 3:
+                    should_save = False
+                    decision = f"Purana rakha (naye me sirf {new_cnt} trades)"
+                elif old_cap_r is None:
+                    if new_cap_r > 0:
+                        decision = f"Update hua (Capped {new_cap_r:+.2f}R vs Purana 0 trades)"
+                    else:
+                        should_save = False
+                        decision = f"Purana rakha (Capped {new_cap_r:+.2f}R loss me)"
+                elif new_cap_r <= old_cap_r:
+                    should_save = False
+                    decision = f"Purana rakha (Capped {new_cap_r:+.2f}R vs Purana {old_cap_r:+.2f}R)"
+                else:
+                    decision = f"Update hua (Capped {new_cap_r:+.2f}R vs Purana {old_cap_r:+.2f}R)"
         except Exception:
-            decision = "Purana format match nahi hua -> naya save"
+            decision = "Purana model read nahi hua -> naya save"
 
     if should_save:
         joblib.dump(challenger, model_path)
 
-    raw_total_r = float(test_df["net_r"].sum())
     block = "\n".join([
         f"{header} — {len(data)} setups ({len(train_df)} sikhe, {len(test_df)} test)",
         _format_stats_block("Bina AI (Raw)", test_df, unit_risk_usd),
-        _format_stats_block(f"AI Filter (>={THRESHOLD*100:.0f}%)", ml_sub, unit_risk_usd),
+        _format_stats_block(f"AI Filter (>={ML_THRESHOLD*100:.0f}%)", ml_sub, unit_risk_usd),
         f"• Model: {decision}",
     ])
-    return block, {"raw_r": raw_total_r, "ml_r": new_r, "ml_cnt": new_cnt}
+    return block, {"raw_r": float(test_df["capped_r"].sum()), "ml_r": new_cap_r, "ml_raw_r": new_raw_r, "ml_cnt": new_cnt}
 
 
 def main():
+    old_version_matches = False
+    if os.path.exists(META_PATH):
+        try:
+            with open(META_PATH, "r") as f:
+                old_meta = json.load(f)
+            old_version_matches = (old_meta.get("strategy_version") == STRATEGY_VERSION)
+        except Exception:
+            old_version_matches = False
+
     ex = get_exchange()
     total_5m = TRAIN_DAYS * 288
     print(f"{SYMBOL} ({TIMEFRAME}) ke pichle {TRAIN_DAYS} din (~{total_5m} candles) fetch ho rahe hain...")
@@ -160,31 +177,32 @@ def main():
     full = build_features_and_signals(df, df_1h, df_4h)
 
     unit_risk = get_stage_plan(STARTING_BALANCE)["risk_usd"]
-    long_block, long_res = train_one_side(full, "LONG", unit_risk)
-    short_block, short_res = train_one_side(full, "SHORT", unit_risk)
+    long_block, long_res = train_one_side(full, "LONG", unit_risk, old_version_matches)
+    short_block, short_res = train_one_side(full, "SHORT", unit_risk, old_version_matches)
 
     now_ist = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).strftime("%d %b %Y | %I:%M %p IST")
-
     results = [r for r in (long_res, short_res) if r is not None]
-    best_raw = sum(r["raw_r"] for r in results) if results else 0.0
-    ml_total = (
+    raw_cap_sum = sum(r["raw_r"] for r in results) if results else 0.0
+    ml_cap_sum = (
         sum(r["ml_r"] for r in results if r["ml_r"] is not None)
         if any(r["ml_r"] is not None for r in results)
         else None
     )
 
-    if ml_total is not None and ml_total > 0 and best_raw > 0:
-        verdict = f"✅ Verdict: No-fee test me positive (+{ml_total:.2f}R AI / +{best_raw:.2f}R Raw) — forward paper track karein."
-    elif best_raw > 0:
-        verdict = f"🟡 Verdict: Bina AI positive ({best_raw:+.2f}R), par AI filter weak hai — THRESHOLD check karein."
+    exit_lbl = f"Fixed 1:{TARGET_RR:.0f}" if EXIT_MODE == "FIXED_1_2" else f"1:{TARGET_RR:.0f}->Trail 1:{TRAIL_LOCK_R:.1f}"
+    ml_mode_lbl = f"Gate ON (>={ML_THRESHOLD*100:.0f}%)" if USE_ML_FILTER else "Log Only (Raw Active)"
+
+    if raw_cap_sum > 0:
+        verdict = f"✅ Verdict (Capped, No Fee): Raw positive ({raw_cap_sum:+.2f}R) | AI={f'{ml_cap_sum:+.2f}R' if ml_cap_sum is not None else 'N/A'} — paper track karein."
     else:
-        verdict = f"⚠️ Verdict: No-fee test me bhi LOSS (Raw {best_raw:+.2f}R) — sirf Paper Mode rakhein."
+        verdict = f"⚠️ Verdict (Capped, No Fee): Raw {raw_cap_sum:+.2f}R loss me hai — sirf Paper Mode rakhein."
 
     report = "\n\n".join([
         "\n".join([
             f"📊 Weekly Bot Report ({SYMBOL} {TIMEFRAME})",
             f"🕒 {now_ist}",
-            f"⚙️ Rules: BodyCopy/WickMatch (Last {MAX_REF_MOVES}, max {MAX_COPIES_PER_MOVE}x) | 2CP+1CP | Trend Only | 1:{TARGET_RR:.0f}->Trail 1:{TRAIL_LOCK_R:.1f} | Fees: OFF",
+            f"⚙️ Mode: {BOT_MODE} | {exit_lbl} | ML: {ml_mode_lbl} | Fees: OFF",
+            "🧩 Patterns: ROS_SWEEP + PENNANT_WEDGE + ARC + ELLIPSE (4CP OFF)",
         ]),
         long_block,
         short_block,
@@ -192,14 +210,16 @@ def main():
     ])
     print("\n" + report)
 
-    meta_path = os.path.join(MODEL_DIR, "model_meta_5m.json")
-    with open(meta_path, "w") as f:
+    with open(META_PATH, "w") as f:
         json.dump(
             {
-                "last_retrain": report,
+                "strategy_version": STRATEGY_VERSION,
+                "bot_mode": BOT_MODE,
+                "exit_mode": EXIT_MODE,
+                "ml_threshold": ML_THRESHOLD,
+                "use_ml_filter": USE_ML_FILTER,
                 "fee_model": "none",
-                "confirm_mode": "2CP_PLUS_1CP_TREND_QFL",
-                "trail_rule": f"{TARGET_RR}R->{TRAIL_LOCK_R}R",
+                "last_retrain": report,
                 "last_retrain_utc": datetime.now(timezone.utc).isoformat(),
             },
             f,
