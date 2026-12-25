@@ -1,24 +1,23 @@
 import os
 import time
+from collections import deque
 import requests
 import numpy as np
 import pandas as pd
 import ccxt
 
 # ==========================================================
-# CORE STRATEGY & RISK SETTINGS (NO FEES / ONLY 2 CP)
+# CORE STRATEGY & RISK SETTINGS (NO FEES | TREND QFL | 1CP+2CP)
 # ==========================================================
 SYMBOL = "BTC/USD"
 TIMEFRAME = "5m"
 TF_MINUTES = 5
 
 STARTING_BALANCE = 100.0
-TP1_RR = 2.0                  # 1:2 RR partial booking target
-TP1_CLOSE_PCT = 0.50          # TP1 par 50% book, 50% runner
-TP2_RR = 3.0                  # Runner final target (1:3 RR)
-BE_TRIGGER_R = 1.0            # +1.0R par SL breakeven shift
-BE_LOCK_R = 0.10              # BE shift ke baad +0.10R lock
-RUNNER_LOCK_R = 0.50          # TP1 ke baad runner SL +0.50R lock
+TARGET_RR = 2.0               # 1:2 target hit hone par trail activate
+TRAIL_LOCK_R = 1.80           # 1:2 touch hone par SL 1:1.8 par shift
+TRAIL_AFTER_2R_GAP_R = 0.0    # 0.0 = static 1:1.8 lock | 0.2 = peak - 0.2R dynamic trail
+HARD_TP_RR = None             # None = 1:1.8 trail active | 2.0 = exact 1:2 close
 LOOKAHEAD_BARS = 72           # 72 x 5m = 6 ghante max hold timeout
 
 # Chart-based 7-Stage Lot / Risk Mode:
@@ -27,23 +26,29 @@ LOOKAHEAD_BARS = 72           # 72 x 5m = 6 ghante max hold timeout
 # "max" = upper bound ($8 at $100, $12 at $200, $40 at $1000...)
 LOT_PLAN_MODE = "min"
 
-# Body-to-Body $ Copy & QFL Settings
-MIN_MOVE_USD = 120.0          # Minimum USD body-to-body leg size
-QFL_MIN = 0.85                # Matched move ratio min
-QFL_MAX = 1.08                # Matched move ratio max
+# Body-to-Body Copy & Wick-to-Zone Match Settings
+MIN_MOVE_USD = 120.0          # Minimum USD body-to-body reference leg size
+QFL_MIN = 0.89                # Copied zone start ratio (89% of body-to-body move)
+QFL_MAX = 1.02                # Copied zone end ratio (102% of body-to-body move)
+WICK_TOL_RATIO = 0.03         # Small wick sweep allowance beyond 1.02 (max 1.05)
 LEG_REV_ATR_MULT = 1.25       # Leg reversal detection sensitivity
+MAX_REF_MOVES = 3             # Pichli 3 Demand aur 3 Supply moves memory me
+MAX_COPIES_PER_MOVE = 2       # Ek move sirf 2 baar copy/trigger hoga
 COOLDOWN_BARS = 3             # Lagatar duplicate signals rokne ke liye
 
-# MMC Confirmation Mode: ONLY 2 CP active (1 CP disabled)
-ENABLE_1CP = False
+# Trend vs Sideways Settings (1h + 4h aligned EMA20/EMA50)
+HTF_1H_FLAT_PCT = 0.0008      # 1h EMA20-EMA50 gap < 0.08% => flat/sideways
+HTF_4H_FLAT_PCT = 0.0012      # 4h EMA20-EMA50 gap < 0.12% => flat/sideways
+ENABLE_SIDEWAYS_CCP = False   # CcP rules confirm hone ke baad enable hoga
 
-# 1 CP settings (sirf tab use honge agar ENABLE_1CP = True kiya jaye)
+# MMC Confirmation Settings (2 CP Engulfing + 1 CP Rejection Candle dono ON)
+ENABLE_1CP = True
+
 CP1_MIN_WICK_TO_BODY = 0.75   # Rejection wick >= 0.75x candle body
 CP1_MIN_WICK_PCT = 0.35       # Dominant wick >= 35% of candle range
 CP1_MAX_OPP_WICK_PCT = 0.18   # Opposite wick <= 18% of candle range
 CP1_MIN_BODY_PCT = 0.12       # Solid body >= 12% of range (pure doji filter)
 
-# 2 CP settings (active)
 CP2_ENGULF_MULT = 1.05        # Candle 2 body >= 1.05x Candle 1 body
 CP2_MIN_BODY_PCT = 0.50       # Candle 2 solid body >= 50% of range
 CP2_STRICT_WICK_BREAK = True  # True: close Candle 1 ke wick ke paar (False: body ke paar)
@@ -181,13 +186,18 @@ def fetch_ohlcv_df(ex, symbol: str, timeframe: str, total_candles: int = None, l
     return df.tail(target).reset_index(drop=True)
 
 
-def _compute_htf_bias(htf_df: pd.DataFrame, hours: int, col_name: str) -> pd.DataFrame:
+def _compute_htf_bias(htf_df: pd.DataFrame, hours: int, col_name: str, flat_pct: float) -> pd.DataFrame:
     if htf_df is None or htf_df.empty:
         return pd.DataFrame(columns=["htf_close_ts", col_name])
     h = htf_df.sort_values("timestamp").copy()
     ema20 = h["close"].ewm(span=20, adjust=False).mean()
     ema50 = h["close"].ewm(span=50, adjust=False).mean()
-    h[col_name] = np.where(ema20 > ema50, 1.0, np.where(ema20 < ema50, -1.0, 0.0))
+    gap_pct = (ema20 - ema50).abs() / (h["close"] + 1e-9)
+    h[col_name] = np.where(
+        (ema20 > ema50) & (gap_pct >= flat_pct),
+        1.0,
+        np.where((ema20 < ema50) & (gap_pct >= flat_pct), -1.0, 0.0),
+    )
     # Sirf closed HTF candle merge karne ke liye timestamp aage shift karein (no lookahead)
     h["htf_close_ts"] = h["timestamp"] + pd.Timedelta(hours=hours)
     return h[["htf_close_ts", col_name]].sort_values("htf_close_ts").reset_index(drop=True)
@@ -199,6 +209,75 @@ def _calc_rsi(close: pd.Series, period: int = 14) -> pd.Series:
     loss = (-delta.clip(upper=0.0)).ewm(alpha=1.0 / period, adjust=False).mean()
     rs = gain / (loss + 1e-9)
     return 100.0 - (100.0 / (1.0 + rs))
+
+
+def _find_zone_match(
+    moves_deque,
+    leg_start_body: float,
+    leg_wick_extreme: float,
+    probe_wick: float,
+    candle_close: float,
+    is_long: bool,
+):
+    """Pichle MAX_REF_MOVES body-to-body moves me se wick-to-zone best match dhundhe."""
+    max_ratio = QFL_MAX + WICK_TOL_RATIO
+    best = None
+    best_score = 999.0
+
+    for m in reversed(moves_deque):
+        if m["uses"] >= MAX_COPIES_PER_MOVE:
+            continue
+        ref_h = m["height"]
+        if ref_h <= 0.0:
+            continue
+
+        if is_long:
+            # Down pullback matching a past Supply (down) move
+            drop_h = leg_start_body - leg_wick_extreme
+            if drop_h <= 0.0:
+                continue
+            zone_hi = leg_start_body - ref_h * QFL_MIN
+            zone_lo = leg_start_body - ref_h * QFL_MAX
+            sweep_lo = leg_start_body - ref_h * max_ratio
+            ratio = drop_h / ref_h
+            wick_ok = (
+                (QFL_MIN <= ratio <= max_ratio)
+                and (probe_wick <= zone_hi)
+                and (probe_wick >= sweep_lo)
+                and (candle_close >= zone_lo)
+            )
+        else:
+            # Up pullback matching a past Demand (up) move
+            push_h = leg_wick_extreme - leg_start_body
+            if push_h <= 0.0:
+                continue
+            zone_lo = leg_start_body + ref_h * QFL_MIN
+            zone_hi = leg_start_body + ref_h * QFL_MAX
+            sweep_hi = leg_start_body + ref_h * max_ratio
+            ratio = push_h / ref_h
+            wick_ok = (
+                (QFL_MIN <= ratio <= max_ratio)
+                and (probe_wick >= zone_lo)
+                and (probe_wick <= sweep_hi)
+                and (candle_close <= zone_hi)
+            )
+
+        if wick_ok:
+            score = abs(ratio - 1.0)
+            if score < best_score:
+                best_score = score
+                best = (m, ratio, zone_lo, zone_hi)
+
+    return best
+
+
+def _peek_active_move(moves_deque, leg_start_body: float, leg_wick_extreme: float, is_long: bool):
+    """Feature logging ke liye latest available move aur current wick ratio."""
+    for m in reversed(moves_deque):
+        if m["uses"] < MAX_COPIES_PER_MOVE and m["height"] > 0:
+            dist = (leg_start_body - leg_wick_extreme) if is_long else (leg_wick_extreme - leg_start_body)
+            return m["height"], max(0.0, dist) / m["height"]
+    return 0.0, 0.0
 
 
 def build_features_and_signals(df: pd.DataFrame, df_1h: pd.DataFrame, df_4h: pd.DataFrame) -> pd.DataFrame:
@@ -235,10 +314,10 @@ def build_features_and_signals(df: pd.DataFrame, df_1h: pd.DataFrame, df_4h: pd.
     out["squeeze_ratio"] = (out["atr_14"] / (out["atr_14"].rolling(20, min_periods=5).mean() + 1e-9)).clip(upper=5.0)
     out["hour_utc"] = out["timestamp"].dt.hour.astype(float)
 
-    # Higher Timeframe Bias merge (no lookahead)
+    # Higher Timeframe Trend / Sideways Detection (no lookahead)
     out["bar_close_ts"] = out["timestamp"] + pd.Timedelta(minutes=TF_MINUTES)
-    b1h = _compute_htf_bias(df_1h, 1, "bias_1h")
-    b4h = _compute_htf_bias(df_4h, 4, "bias_4h")
+    b1h = _compute_htf_bias(df_1h, 1, "bias_1h", HTF_1H_FLAT_PCT)
+    b4h = _compute_htf_bias(df_4h, 4, "bias_4h", HTF_4H_FLAT_PCT)
 
     if not b1h.empty:
         out = pd.merge_asof(out, b1h, left_on="bar_close_ts", right_on="htf_close_ts", direction="backward")
@@ -255,14 +334,18 @@ def build_features_and_signals(df: pd.DataFrame, df_1h: pd.DataFrame, df_4h: pd.
     out["bias_1h"] = out["bias_1h"].fillna(0.0)
     out["bias_4h"] = out["bias_4h"].fillna(0.0)
 
-    # Body-to-Body $ Copy & Match + QFL + MMC 2 CP Confirmations (1 CP disabled)
+    # Strict trend classification: BULLISH (+1), BEARISH (-1), SIDEWAYS (0)
+    b1 = out["bias_1h"].to_numpy(dtype=float)
+    b4 = out["bias_4h"].to_numpy(dtype=float)
+    trend_arr = np.where((b1 == 1.0) & (b4 == 1.0), 1, np.where((b1 == -1.0) & (b4 == -1.0), -1, 0))
+    out["trend_state"] = np.where(trend_arr == 1, "BULLISH", np.where(trend_arr == -1, "BEARISH", "SIDEWAYS"))
+
+    # Body-to-Body QFL Copy (last 3 moves, max 2 copies each) + Wick Match + 2CP / Rejection 1CP
     opens = out["open"].to_numpy(dtype=float)
     closes = out["close"].to_numpy(dtype=float)
     highs = out["high"].to_numpy(dtype=float)
     lows = out["low"].to_numpy(dtype=float)
     atr_arr = out["atr_14"].fillna(MIN_MOVE_USD * 0.25).to_numpy(dtype=float)
-    b1h_arr = out["bias_1h"].to_numpy(dtype=float)
-    b4h_arr = out["bias_4h"].to_numpy(dtype=float)
 
     n = len(out)
     sig_long = np.zeros(n, dtype=int)
@@ -271,15 +354,20 @@ def build_features_and_signals(df: pd.DataFrame, df_1h: pd.DataFrame, df_4h: pd.
     matched_h = np.zeros(n, dtype=float)
     qfl_ratio = np.zeros(n, dtype=float)
     cur_leg_bars = np.zeros(n, dtype=float)
+    ref_move_id = np.full(n, "", dtype=object)
+    ref_move_uses = np.zeros(n, dtype=int)
 
-    last_down_h = 0.0
-    last_up_h = 0.0
+    recent_up_moves = deque(maxlen=MAX_REF_MOVES)     # Demand moves (body-to-body)
+    recent_down_moves = deque(maxlen=MAX_REF_MOVES)   # Supply moves (body-to-body)
+    up_counter = 0
+    down_counter = 0
     last_sig_long = -999
     last_sig_short = -999
 
     active_dir = 1 if closes[0] >= opens[0] else -1
     leg_start_body = min(opens[0], closes[0]) if active_dir == 1 else max(opens[0], closes[0])
     leg_extreme_body = max(opens[0], closes[0]) if active_dir == 1 else min(opens[0], closes[0])
+    leg_extreme_wick = highs[0] if active_dir == 1 else lows[0]
     leg_start_idx = 0
 
     for i in range(1, n):
@@ -296,7 +384,7 @@ def build_features_and_signals(df: pd.DataFrame, df_1h: pd.DataFrame, df_4h: pd.
         u_wick_pct = u_wick / c_rng
         l_wick_pct = l_wick / c_rng
 
-        # ---- 1 CP Confirmations (disabled when ENABLE_1CP = False) ----
+        # ---- 1 CP Rejection Candle (Green ya Red dono body allowed) ----
         cp1_bull = ENABLE_1CP and (
             (c_body_pct >= CP1_MIN_BODY_PCT)
             and (l_wick >= CP1_MIN_WICK_TO_BODY * c_body)
@@ -310,11 +398,10 @@ def build_features_and_signals(df: pd.DataFrame, df_1h: pd.DataFrame, df_4h: pd.
             and (l_wick_pct <= CP1_MAX_OPP_WICK_PCT)
         )
 
-        # ---- 2 CP Confirmations (Candle 1 any color + strong engulf/breakout Candle 2) ----
+        # ---- 2 CP Engulfing / Breakout (Candle 1 any color + strong Candle 2) ----
         p_body = abs(pc - po)
         p_body_hi = max(po, pc)
         p_body_lo = min(po, pc)
-
         bull_break_ok = (c > ph) if CP2_STRICT_WICK_BREAK else (c > p_body_hi)
         bear_break_ok = (c < pl) if CP2_STRICT_WICK_BREAK else (c < p_body_lo)
 
@@ -335,83 +422,115 @@ def build_features_and_signals(df: pd.DataFrame, df_1h: pd.DataFrame, df_4h: pd.
             and bear_break_ok
         )
 
-        prev_dir = active_dir
-        prev_bars = i - leg_start_idx + 1
+        # Update current leg wick BEFORE checking zone match on candle i
+        cur_wick_hi = max(leg_extreme_wick, h) if active_dir == 1 else leg_extreme_wick
+        cur_wick_lo = min(leg_extreme_wick, l) if active_dir == -1 else leg_extreme_wick
+        cur_leg_bars[i] = float(i - leg_start_idx + 1)
+        tr_dir = int(trend_arr[i])
 
         sig_fired = False
-        if prev_dir == -1 and last_down_h >= MIN_MOVE_USD:
-            drop_h = max(0.0, leg_start_body - min(leg_extreme_body, b_lo))
-            ratio = drop_h / last_down_h
-            matched_h[i] = last_down_h
-            qfl_ratio[i] = ratio
-            if (
-                QFL_MIN <= ratio <= QFL_MAX
-                and (cp2_bull or cp1_bull)
-                and (b1h_arr[i] >= 0 or b4h_arr[i] >= 0)
-                and (i - last_sig_long >= COOLDOWN_BARS)
-            ):
-                sig_long[i] = 1
-                if cp2_bull:
-                    confirm_type[i] = "2CP_BULL_G_G" if pc >= po else "2CP_BULL_R_G"
-                else:
-                    confirm_type[i] = "1CP_BULL_GREEN" if c >= o else "1CP_BULL_RED"
-                last_sig_long = i
-                sig_fired = True
 
-        elif prev_dir == 1 and last_up_h >= MIN_MOVE_USD:
-            push_h = max(0.0, max(leg_extreme_body, b_hi) - leg_start_body)
-            ratio = push_h / last_up_h
-            matched_h[i] = last_up_h
-            qfl_ratio[i] = ratio
-            if (
-                QFL_MIN <= ratio <= QFL_MAX
-                and (cp2_bear or cp1_bear)
-                and (b1h_arr[i] <= 0 or b4h_arr[i] <= 0)
-                and (i - last_sig_short >= COOLDOWN_BARS)
-            ):
-                sig_short[i] = 1
-                if cp2_bear:
-                    confirm_type[i] = "2CP_BEAR_R_R" if pc < po else "2CP_BEAR_G_R"
-                else:
-                    confirm_type[i] = "1CP_BEAR_RED" if c <= o else "1CP_BEAR_GREEN"
-                last_sig_short = i
-                sig_fired = True
+        # BULLISH TREND (+1): Copy past SUPPLY (down) move -> match wick -> BUY reversal at zone
+        if tr_dir == 1 and active_dir == -1 and recent_down_moves:
+            has_conf = cp2_bull or cp1_bull
+            if has_conf and (i - last_sig_long >= COOLDOWN_BARS):
+                probe_low = min(l, pl) if cp2_bull else l
+                match = _find_zone_match(
+                    recent_down_moves, leg_start_body, cur_wick_lo, probe_low, c, is_long=True
+                )
+                if match is not None:
+                    chosen, ratio, _, _ = match
+                    chosen["uses"] += 1
+                    sig_long[i] = 1
+                    confirm_type[i] = (
+                        ("2CP_BULL_G_G" if pc >= po else "2CP_BULL_R_G")
+                        if cp2_bull
+                        else ("1CP_BULL_GREEN" if c >= o else "1CP_BULL_RED")
+                    )
+                    matched_h[i] = chosen["height"]
+                    qfl_ratio[i] = ratio
+                    ref_move_id[i] = chosen["id"]
+                    ref_move_uses[i] = chosen["uses"]
+                    last_sig_long = i
+                    sig_fired = True
 
-        cur_leg_bars[i] = float(prev_bars)
+        # BEARISH TREND (-1): Copy past DEMAND (up) move -> match wick -> SELL reversal at zone
+        elif tr_dir == -1 and active_dir == 1 and recent_up_moves:
+            has_conf = cp2_bear or cp1_bear
+            if has_conf and (i - last_sig_short >= COOLDOWN_BARS):
+                probe_high = max(h, ph) if cp2_bear else h
+                match = _find_zone_match(
+                    recent_up_moves, leg_start_body, cur_wick_hi, probe_high, c, is_long=False
+                )
+                if match is not None:
+                    chosen, ratio, _, _ = match
+                    chosen["uses"] += 1
+                    sig_short[i] = 1
+                    confirm_type[i] = (
+                        ("2CP_BEAR_R_R" if pc < po else "2CP_BEAR_G_R")
+                        if cp2_bear
+                        else ("1CP_BEAR_RED" if c <= o else "1CP_BEAR_GREEN")
+                    )
+                    matched_h[i] = chosen["height"]
+                    qfl_ratio[i] = ratio
+                    ref_move_id[i] = chosen["id"]
+                    ref_move_uses[i] = chosen["uses"]
+                    last_sig_short = i
+                    sig_fired = True
 
-        # Swing leg state update
+        # SIDEWAYS (0): Avoid by default until CcP rules are defined
+        elif tr_dir == 0 and ENABLE_SIDEWAYS_CCP:
+            pass
+
+        # Fill feature columns on non-signal bars
+        if not sig_fired:
+            if active_dir == -1:
+                mh, qr = _peek_active_move(recent_down_moves, leg_start_body, cur_wick_lo, is_long=True)
+            else:
+                mh, qr = _peek_active_move(recent_up_moves, leg_start_body, cur_wick_hi, is_long=False)
+            matched_h[i] = mh
+            qfl_ratio[i] = qr
+
+        # Swing leg body-to-body update (reversal checked independently after signal check)
         rev_thresh = max(atr_arr[i] * LEG_REV_ATR_MULT, MIN_MOVE_USD * 0.25)
         if active_dir == 1:
             if b_hi >= leg_extreme_body:
                 leg_extreme_body = b_hi
-            elif (leg_extreme_body - b_lo) >= rev_thresh:
-                leg_size = max(0.0, leg_extreme_body - leg_start_body)
+            leg_extreme_wick = max(leg_extreme_wick, h)
+            if (leg_extreme_body - b_lo) >= rev_thresh:
+                leg_size = max(0.0, leg_extreme_body - leg_start_body)  # BODY-TO-BODY
                 if leg_size >= MIN_MOVE_USD:
-                    last_up_h = leg_size
+                    up_counter += 1
+                    recent_up_moves.append({
+                        "id": f"D{up_counter}",
+                        "height": leg_size,
+                        "uses": 0,
+                        "bar_idx": i,
+                    })
                 active_dir = -1
                 leg_start_body = leg_extreme_body
                 leg_extreme_body = b_lo
+                leg_extreme_wick = l
                 leg_start_idx = i
         else:
             if b_lo <= leg_extreme_body:
                 leg_extreme_body = b_lo
-            elif (b_hi - leg_extreme_body) >= rev_thresh:
-                leg_size = max(0.0, leg_start_body - leg_extreme_body)
+            leg_extreme_wick = min(leg_extreme_wick, l)
+            if (b_hi - leg_extreme_body) >= rev_thresh:
+                leg_size = max(0.0, leg_start_body - leg_extreme_body)  # BODY-TO-BODY
                 if leg_size >= MIN_MOVE_USD:
-                    last_down_h = leg_size
+                    down_counter += 1
+                    recent_down_moves.append({
+                        "id": f"S{down_counter}",
+                        "height": leg_size,
+                        "uses": 0,
+                        "bar_idx": i,
+                    })
                 active_dir = 1
                 leg_start_body = leg_extreme_body
                 leg_extreme_body = b_hi
+                leg_extreme_wick = h
                 leg_start_idx = i
-
-        if not sig_fired and matched_h[i] == 0.0:
-            cur_h = abs(leg_extreme_body - leg_start_body)
-            if active_dir == -1 and last_down_h >= MIN_MOVE_USD:
-                matched_h[i] = last_down_h
-                qfl_ratio[i] = cur_h / last_down_h
-            elif active_dir == 1 and last_up_h >= MIN_MOVE_USD:
-                matched_h[i] = last_up_h
-                qfl_ratio[i] = cur_h / last_up_h
 
     out["sig_long"] = sig_long
     out["sig_short"] = sig_short
@@ -419,6 +538,8 @@ def build_features_and_signals(df: pd.DataFrame, df_1h: pd.DataFrame, df_4h: pd.
     out["matched_h_usd"] = matched_h
     out["qfl_ratio"] = qfl_ratio
     out["cur_leg_bars"] = cur_leg_bars
+    out["ref_move_id"] = ref_move_id
+    out["ref_move_uses"] = ref_move_uses
 
     for col in FEATURE_COLS:
         out[col] = pd.to_numeric(out[col], errors="coerce").replace([np.inf, -np.inf], np.nan).fillna(0.0)
@@ -435,7 +556,8 @@ def calc_sl_tp(row, prev_row, side: str):
     ctype = str(row.get("confirm_type", ""))
     is_1cp = ctype.startswith("1CP")
 
-    # 2 CP: dono candles (Candle 1 & Candle 2) ke extreme wick par SL
+    # 1 CP Rejection: sirf confirmation candle ke wick par SL
+    # 2 CP Engulfing: dono candles ke extreme wick par SL
     if side == "LONG":
         ref_low = float(row["low"]) if is_1cp else min(float(row["low"]), float(prev_row["low"]))
         raw_sl = ref_low - buffer
@@ -453,19 +575,20 @@ def calc_sl_tp(row, prev_row, side: str):
     sl_dist = max(raw_dist, min_dist)
     if side == "LONG":
         sl = entry - sl_dist
-        tp1 = entry + TP1_RR * sl_dist
-        tp2 = entry + TP2_RR * sl_dist
+        tp = entry + TARGET_RR * sl_dist
+        trail_sl = entry + TRAIL_LOCK_R * sl_dist
     else:
         sl = entry + sl_dist
-        tp1 = entry - TP1_RR * sl_dist
-        tp2 = entry - TP2_RR * sl_dist
+        tp = entry - TARGET_RR * sl_dist
+        trail_sl = entry - TRAIL_LOCK_R * sl_dist
 
     return {
         "entry": entry,
         "sl": sl,
-        "tp1": tp1,
-        "tp2": tp2,
-        "tp2_rr": TP2_RR,
+        "tp": tp,
+        "trail_sl": trail_sl,
+        "target_rr": TARGET_RR,
+        "trail_lock_r": TRAIL_LOCK_R,
         "sl_dist": sl_dist,
     }
 
@@ -475,19 +598,17 @@ def simulate_trade_outcome(
     side: str,
     entry: float,
     sl: float,
-    tp1: float,
-    tp2: float,
     sl_dist: float,
 ) -> dict:
-    # Pure price-action R (no fee / no GST / no slippage deducted)
+    # Target 1:2 touch hone par SL 1:1.8 par trail (No Fees, No early +1R BE)
     if future.empty or sl_dist <= 0:
         return {"target_1to2": 0, "net_r": 0.0, "status": "TIMEOUT", "max_r": 0.0}
 
+    is_long = (side == "LONG")
     sl_curr = float(sl)
-    be_active = False
-    tp1_hit = False
+    trail_active = False
+    tp_hit = False
     realized_r = 0.0
-    rem_weight = 1.0
     max_r = 0.0
     status = "TIMEOUT"
     last_close = float(future.iloc[-1]["close"])
@@ -495,48 +616,52 @@ def simulate_trade_outcome(
     for _, f in future.iterrows():
         lo, hi, cl = float(f["low"]), float(f["high"]), float(f["close"])
         last_close = cl
-        fav_r = ((hi - entry) / sl_dist) if side == "LONG" else ((entry - lo) / sl_dist)
+        fav_r = ((hi - entry) / sl_dist) if is_long else ((entry - lo) / sl_dist)
         if fav_r > max_r:
             max_r = fav_r
 
         # 1. Conservative SL hit check pehle
-        sl_touched = (lo <= sl_curr) if side == "LONG" else (hi >= sl_curr)
+        sl_touched = (lo <= sl_curr) if is_long else (hi >= sl_curr)
         if sl_touched:
-            exit_r = ((sl_curr - entry) / sl_dist) if side == "LONG" else ((entry - sl_curr) / sl_dist)
-            realized_r += rem_weight * exit_r
-            status = "WIN_TP1_BE" if tp1_hit else ("BE" if be_active else "LOSS")
+            realized_r = ((sl_curr - entry) / sl_dist) if is_long else ((entry - sl_curr) / sl_dist)
+            status = "WIN_TRAIL" if trail_active else "LOSS"
             break
 
-        # 2. TP2 runner hit (TP1 ke baad)
-        if tp1_hit:
-            tp2_touched = (hi >= tp2) if side == "LONG" else (lo <= tp2)
-            if tp2_touched:
-                realized_r += rem_weight * (abs(tp2 - entry) / sl_dist)
-                status = "WIN_RUNNER"
+        # 2. Optional hard TP close (sirf jab HARD_TP_RR set ho, jaise 2.0)
+        if HARD_TP_RR is not None and fav_r >= HARD_TP_RR:
+            tp_hit = True
+            realized_r = float(HARD_TP_RR)
+            status = "WIN_TP"
+            break
+
+        # 3. 1:2 Target touch -> SL trail to 1:1.8
+        if (not trail_active) and (fav_r >= TARGET_RR):
+            trail_active = True
+            tp_hit = True
+            lock_r = max(TRAIL_LOCK_R, fav_r - TRAIL_AFTER_2R_GAP_R) if TRAIL_AFTER_2R_GAP_R > 0 else TRAIL_LOCK_R
+            new_sl = (entry + lock_r * sl_dist) if is_long else (entry - lock_r * sl_dist)
+            sl_curr = max(sl_curr, new_sl) if is_long else min(sl_curr, new_sl)
+            # Conservative check: agar usi candle ka close trailed SL ke neeche/upar aa jaye
+            if (cl <= sl_curr) if is_long else (cl >= sl_curr):
+                realized_r = ((sl_curr - entry) / sl_dist) if is_long else ((entry - sl_curr) / sl_dist)
+                status = "WIN_TRAIL"
                 break
-        else:
-            # 3. TP1 (1:2) hit -> partial book + runner active
-            tp1_touched = (hi >= tp1) if side == "LONG" else (lo <= tp1)
-            if tp1_touched:
-                tp1_hit = True
-                be_active = True
-                realized_r += TP1_CLOSE_PCT * TP1_RR
-                rem_weight = 1.0 - TP1_CLOSE_PCT
-                sl_curr = entry + RUNNER_LOCK_R * sl_dist if side == "LONG" else entry - RUNNER_LOCK_R * sl_dist
-                if rem_weight <= 1e-9:
-                    status = "WIN_TP1"
-                    break
-            # 4. Breakeven (+1.0R)
-            elif not be_active and fav_r >= BE_TRIGGER_R:
-                be_active = True
-                sl_curr = entry + BE_LOCK_R * sl_dist if side == "LONG" else entry - BE_LOCK_R * sl_dist
+
+        # 4. Optional dynamic trail after 1:2 (sirf jab TRAIL_AFTER_2R_GAP_R > 0 ho)
+        elif trail_active and TRAIL_AFTER_2R_GAP_R > 0:
+            lock_r = max(TRAIL_LOCK_R, max_r - TRAIL_AFTER_2R_GAP_R)
+            new_sl = (entry + lock_r * sl_dist) if is_long else (entry - lock_r * sl_dist)
+            sl_curr = max(sl_curr, new_sl) if is_long else min(sl_curr, new_sl)
+            if (cl <= sl_curr) if is_long else (cl >= sl_curr):
+                realized_r = ((sl_curr - entry) / sl_dist) if is_long else ((entry - sl_curr) / sl_dist)
+                status = "WIN_TRAIL"
+                break
     else:
-        rem_r = ((last_close - entry) / sl_dist) if side == "LONG" else ((entry - last_close) / sl_dist)
-        realized_r += rem_weight * rem_r
-        status = "WIN_TP1_TIMEOUT" if tp1_hit else "TIMEOUT"
+        realized_r = ((last_close - entry) / sl_dist) if is_long else ((entry - last_close) / sl_dist)
+        status = "WIN_TARGET_TIMEOUT" if tp_hit else "TIMEOUT"
 
     return {
-        "target_1to2": int(tp1_hit),
+        "target_1to2": int(tp_hit),
         "net_r": round(realized_r, 4),
         "status": status,
         "max_r": round(max_r, 4),
