@@ -13,7 +13,7 @@ from strategy import (
 )
 
 TRAIN_DAYS = 90        # 90 x 288 = ~25,920 5m candles (~3 months)
-THRESHOLD = 0.52       # Zaroorat ho toh 0.35-0.40 par tune karein (1:2 baseline ~30-35%)
+THRESHOLD = 0.35       # Zaroorat ho toh 0.35-0.40 par tune karein (1:2 baseline ~30-35%)
 MODEL_DIR = os.getenv("BOT_STORAGE_DIR", ".")
 
 
