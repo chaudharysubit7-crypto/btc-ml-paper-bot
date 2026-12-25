@@ -1,7 +1,10 @@
 {
-  "last_retrain": "\ud83d\udcca Weekly Bot Report (BTC/USD 5m)\n\ud83d\udd52 25 Dec 2026 | 01:00 PM IST\n\u2699\ufe0f Rules: BodyCopy/WickMatch (Last 3, max 2x) | 2CP+1CP | Trend Only | 1:2->Trail 1:1.8 | Fees: OFF\n\n\ud83d\udfe2 BUY (LONG) \u2014 skip (sirf 33 Trend-QFL setups mile; kam se kam 40 chahiye)\n\n\ud83d\udd34 SELL (SHORT) \u2014 213 setups (170 sikhe, 43 test)\n\u2022 Bina AI (Raw): 43 trades (2CP=18, 1CP=25)\n  \u2705 Target Hit (1:2+): 11 (25.6%)\n  \ud83d\udd12 Trail Exit: 10 | \u274c Loss: 31 | \u23f3 Timeout: 2\n  \ud83c\udfc1 Total (No Fee): +9.18R (\u2248 +36.71 USD @ $4/trade)\n\u2022 AI Filter (>=35%): 6 trades (2CP=2, 1CP=4)\n  \u2705 Target Hit (1:2+): 2 (33.3%)\n  \ud83d\udd12 Trail Exit: 1 | \u274c Loss: 4 | \u23f3 Timeout: 1\n  \ud83c\udfc1 Total (No Fee): +20.64R (\u2248 +82.56 USD @ $4/trade)\n\u2022 Model: Update hua (Naya +20.64R vs Purana +14.18R)\n\n\u2705 Verdict: No-fee test me positive (+20.64R AI / +9.18R Raw) \u2014 forward paper track karein.",
+  "strategy_version": "qfl_ccp_5m_v1",
+  "bot_mode": "QFL_PLUS_CCP",
+  "exit_mode": "FIXED_1_2",
+  "ml_threshold": 0.35,
+  "use_ml_filter": false,
   "fee_model": "none",
-  "confirm_mode": "2CP_PLUS_1CP_TREND_QFL",
-  "trail_rule": "2.0R->1.8R",
-  "last_retrain_utc": "2026-12-25T07:30:34.860440+00:00"
+  "last_retrain": "\ud83d\udcca Weekly Bot Report (BTC/USD 5m)\n\ud83d\udd52 25 Dec 2026 | 02:01 PM IST\n\u2699\ufe0f Mode: QFL_PLUS_CCP | Fixed 1:2 | ML: Log Only (Raw Active) | Fees: OFF\n\ud83e\udde9 Patterns: ROS_SWEEP + PENNANT_WEDGE + ARC + ELLIPSE (4CP OFF)\n\n\ud83d\udfe2 BUY (LONG) \u2014 96 setups (76 sikhe, 20 test)\n\u2022 Bina AI (Raw): 20 trades (PENNANT_WEDGE=15, ROS_SWEEP=3, ELLIPSE_STRICT=1)\n  \ud83c\udfaf Target Hit (1:2+): 7 (35.0%)\n  \u2705 Wins: 7 | \u274c Loss: 10 | \u23f3 Timeout: 3\n  \ud83c\udfc1 Total (No Fee): +5.68R (\u2248 +22.73 USD @ $4/tr)\n\u2022 AI Filter (>=35%): 2 trades (PENNANT_WEDGE=1, ARC_SIMPLE=1)\n  \ud83c\udfaf Target Hit (1:2+): 0 (0.0%)\n  \u2705 Wins: 0 | \u274c Loss: 1 | \u23f3 Timeout: 1\n  \ud83c\udfc1 Total (No Fee): +0.20R (\u2248 +0.82 USD @ $4/tr)\n\u2022 Model: Purana strategy/feature format alag tha -> naya save\n\n\ud83d\udd34 SELL (SHORT) \u2014 96 setups (76 sikhe, 20 test)\n\u2022 Bina AI (Raw): 20 trades (PENNANT_WEDGE=17, ROS_SWEEP=2, ELLIPSE_STRICT=1)\n  \ud83c\udfaf Target Hit (1:2+): 10 (50.0%)\n  \u2705 Wins: 10 | \u274c Loss: 10\n  \ud83c\udfc1 Total (No Fee): +10.00R (\u2248 +40.00 USD @ $4/tr)\n\u2022 AI Filter (>=35%): 6 trades (PENNANT_WEDGE=6)\n  \ud83c\udfaf Target Hit (1:2+): 3 (50.0%)\n  \u2705 Wins: 3 | \u274c Loss: 3\n  \ud83c\udfc1 Total (No Fee): +3.00R (\u2248 +12.00 USD @ $4/tr)\n\u2022 Model: Purana strategy/feature format alag tha -> naya save\n\n\u2705 Verdict (Capped, No Fee): Raw positive (+15.68R) | AI=+3.20R \u2014 paper track karein.",
+  "last_retrain_utc": "2026-12-25T08:31:35.609374+00:00"
 }
