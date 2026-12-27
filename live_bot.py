@@ -1,6 +1,5 @@
 import os
 import json
-import joblib
 import pandas as pd
 
 from datetime import datetime, timezone, timedelta
@@ -9,8 +8,8 @@ from strategy import (
     TARGET_RR, TRAIL_LOCK_R, TRAIL_AFTER_2R_GAP_R, HARD_TP_RR,
     LOOKAHEAD_BARS, FEATURE_COLS, STARTING_BALANCE,
     ML_THRESHOLD, USE_ML_FILTER, MAX_TRADES_PER_DAY, DAILY_MAX_LOSS_R,
-    get_exchange, fetch_ohlcv_df, build_features_and_signals,
-    calc_sl_tp, get_stage_plan, send_telegram
+    get_exchange, fetch_ohlcv_df, _resample_1h_to_4h,
+    build_features_and_signals, calc_sl_tp, get_stage_plan, send_telegram
 )
 
 MAX_OPEN_TRADES = 1
@@ -90,6 +89,8 @@ def load_trades():
 
 
 def load_models():
+    if not USE_ML_FILTER:
+        return {}
     version_ok = False
     if os.path.exists(META_FILE):
         try:
@@ -100,9 +101,9 @@ def load_models():
             version_ok = False
 
     if not version_ok:
-        print(f"[INFO] model_meta_5m.json version mismatch (expected {STRATEGY_VERSION}); old models skipped until retrain.")
         return {}
 
+    import joblib
     models = {}
     for side in ("long", "short"):
         path = os.path.join(STORAGE_DIR, f"model_{side}_5m.pkl")
@@ -111,8 +112,6 @@ def load_models():
                 m = joblib.load(path)
                 if getattr(m, "n_features_in_", -1) == len(FEATURE_COLS):
                     models[side] = m
-                else:
-                    print(f"[INFO] {path} feature count mismatch; skipped.")
             except Exception as e:
                 print(f"[WARN] Could not load {path}: {e}")
     return models
@@ -178,7 +177,6 @@ def update_open_trades(trades, closed_df, state):
             if fav_r > max_r:
                 max_r = fav_r
 
-            # 1. Conservative SL hit check pehle
             if (lo <= sl_curr) if is_long else (hi >= sl_curr):
                 realized_r = ((sl_curr - entry) / sl_dist) if is_long else ((entry - sl_curr) / sl_dist)
                 status = "WIN_TRAIL" if trail_active else "LOSS"
@@ -186,7 +184,6 @@ def update_open_trades(trades, closed_df, state):
                 closed_now = True
                 break
 
-            # 2. Hard Fixed 1:2 Close (default EXIT_MODE = "FIXED_1_2")
             if HARD_TP_RR is not None and fav_r >= HARD_TP_RR:
                 tp_hit = True
                 realized_r = float(HARD_TP_RR)
@@ -196,7 +193,6 @@ def update_open_trades(trades, closed_df, state):
                 closed_now = True
                 break
 
-            # 3. 1:2 touch -> SL trail to 1:1.8 (when EXIT_MODE = "TRAIL_1_8")
             if (not trail_active) and (fav_r >= TARGET_RR):
                 trail_active = True
                 tp_hit = True
@@ -249,7 +245,7 @@ def update_open_trades(trades, closed_df, state):
         trades.at[idx, "bars_held"] = bars_held
 
         if closed_now:
-            net_r = realized_r  # Pure price-action R (no fees)
+            net_r = realized_r
             pnl_usd = net_r * risk_usd
             trades.at[idx, "status"] = status
             trades.at[idx, "exit_time"] = exit_time
@@ -297,14 +293,15 @@ def main():
 
     try:
         ex = get_exchange()
-        df = fetch_ohlcv_df(ex, SYMBOL, TIMEFRAME, total_candles=1200, limit=300)
+        # Fast fetch: 450 x 5m (~37.5h, 2 calls) + 300 x 1h (1 call -> resampled to 75 x 4h)
+        df = fetch_ohlcv_df(ex, SYMBOL, TIMEFRAME, total_candles=450, limit=300)
         if len(df) < 120:
             notify_disconnect(state, f"Exchange returned only {len(df)} bars")
             return
 
-        df_1h = fetch_ohlcv_df(ex, SYMBOL, "1h", limit=150)
-        df_4h = fetch_ohlcv_df(ex, SYMBOL, "4h", limit=150)
-        if len(df_1h) < 30 or len(df_4h) < 15:
+        df_1h = fetch_ohlcv_df(ex, SYMBOL, "1h", total_candles=300, limit=300)
+        df_4h = _resample_1h_to_4h(df_1h)
+        if len(df_1h) < 60 or len(df_4h) < 30:
             notify_disconnect(state, f"Insufficient HTF candles (1h={len(df_1h)}, 4h={len(df_4h)})")
             return
 
@@ -355,12 +352,12 @@ def main():
                     if m is not None:
                         X_live = closed_df.iloc[[pos]][FEATURE_COLS]
                         conf = float(m.predict_proba(X_live)[0][1])
-                        ml_ok = (conf >= ML_THRESHOLD) if USE_ML_FILTER else True
-                        mode_tag = f"ML {conf*100:.1f}% ({'GATE ON' if USE_ML_FILTER else 'log only'})"
+                        ml_ok = (conf >= ML_THRESHOLD)
+                        mode_tag = f"ML {conf*100:.1f}% (GATE ON)"
                     else:
                         conf = 0.0
                         ml_ok = True
-                        mode_tag = "RAW (no active ML filter)"
+                        mode_tag = "RAW (QFL+CcP active)"
 
                     delay_ok = (age_min <= MAX_ENTRY_DELAY_MIN)
                     slots_ok = (open_take_cnt < MAX_OPEN_TRADES)
@@ -440,7 +437,7 @@ def main():
             report = "\n".join([
                 header,
                 f"Mode: {BOT_MODE} | Exit: {exit_lbl} | Trend Now: {last_trend} | Fees: OFF",
-                f"ML Models: {list(models.keys()) if models else 'NONE (run Weekly Auto Retrain)'} | Gate: {'ON' if USE_ML_FILTER else 'OFF (log only)'}",
+                f"ML Filter: {'ON (' + str(list(models.keys())) + ')' if USE_ML_FILTER else 'OFF (Raw Active)'}",
                 format_stats("Raw (All)", trades),
                 format_stats("Bot (TAKE)", trades[trades["decision"] == "TAKE"] if not trades.empty else trades),
                 f"Open Virtual Trades: {open_cnt}",
