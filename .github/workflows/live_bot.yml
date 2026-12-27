@@ -1,41 +1,47 @@
-name: Live Paper Bot
+name: Live Paper Bot (5m)
 
 on:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 concurrency:
   group: bot-repo-write
   cancel-in-progress: false
 
-permissions:
-  contents: write
-
 jobs:
-  run-bot:
+  scan:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repo
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - name: Set up Python (Cached)
+        uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: "requirements.txt"
 
-      - run: pip install -q -r requirements.txt
+      - name: Install dependencies
+        run: pip install -r requirements.txt
 
-      - name: Run Live Paper Bot
+      - name: Run 5m live bot
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python live_bot.py
 
-      - name: Save trades and state
+      - name: Save logs & state
         if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          for f in trades_log_5m.csv state_5m.json; do
-            if [ -f "$f" ]; then
-              git add -f "$f"
-            fi
-          done
-          git diff --cached --quiet || (git commit -m "Update paper trades" && git pull --rebase && git push)
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update 5m bot state"
+            git pull --rebase origin main || true
+            git push
+          fi
