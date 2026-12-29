@@ -10,10 +10,12 @@ from strategy import (
     START_CAPITAL, FIXED_RISK_USD, DAILY_LOSS_LIMIT,
     MAX_ACTIVE_ZONES, RR_TARGET,
     MAX_OPEN_PER_STREAM, MAX_OPEN_PER_PAIR, MAX_TOTAL_OPEN_TRADES,
-    fetch_dual_market_data_for_pair, update_multi_candle_leg,
-    check_signal_on_bar, send_telegram, upsert_live_status_message
+    fetch_dual_market_data_for_pair, get_last_feed_note,
+    update_multi_candle_leg, check_signal_on_bar,
+    send_telegram, upsert_live_status_message
 )
 
+ENGINE_VER = "cb_gold_multi_v1"
 MAX_CATCHUP_BARS_MAP = {"5m": 24, "1m": 30}
 
 # 1-Minute Live Scanner Controls
@@ -21,7 +23,7 @@ SCAN_INTERVAL_SEC = int(os.getenv("SCAN_INTERVAL_SEC", "60"))    # Har 60 sec sc
 MAX_SCANS_PER_RUN = int(os.getenv("MAX_SCANS_PER_RUN", "4"))     # GitHub 5m cron ke andar 4 scans
 RUN_FOREVER = os.getenv("RUN_FOREVER", "0") == "1"               # Local PC/Termux par 24/7 loop
 LIVE_MSG_MODE = os.getenv("LIVE_MSG_MODE", "EDIT").upper()       # "EDIT" (1 live msg) | "NEW" (har min msg)
-TD_MIN_POLL_SEC = int(os.getenv("TD_MIN_POLL_SEC", "120"))       # TwelveData 800/day free cap guard
+TD_MIN_POLL_SEC = int(os.getenv("TD_MIN_POLL_SEC", "120"))       # TwelveData fallback quota guard
 
 STORAGE_DIR = os.getenv("BOT_STORAGE_DIR", ".")
 os.makedirs(STORAGE_DIR, exist_ok=True)
@@ -72,7 +74,39 @@ def load_state() -> dict:
     st.setdefault("live_status_msg_id", None)
     st.setdefault("pairs", {})
 
+    need_engine_reseed = (st.get("engine_ver") != ENGINE_VER)
+
     for pair_name, cfg in PAIRS_CONFIG.items():
+        # Migrate legacy keys (CRYPTO:BTCUSD / FOREXCOM:XAUUSD / BTC_USDT)
+        if pair_name not in st["pairs"]:
+            for old_key in cfg["aliases"]:
+                if old_key != pair_name and old_key in st["pairs"]:
+                    old_p = st["pairs"].pop(old_key)
+                    migrated_tfs = {}
+                    for tf in ENTRY_TIMEFRAMES:
+                        tf_cfg = cfg["tf_params"][tf]
+                        old_sl = (
+                            old_p.get("timeframes", {}).get(tf, {}).get("sl_pct")
+                            if isinstance(old_p, dict) else None
+                        )
+                        if old_sl is None and tf == "5m" and isinstance(old_p, dict):
+                            old_sl = old_p.get("sl_pct")
+                        migrated_tfs[tf] = {
+                            "sl_pct": old_sl if old_sl is not None else tf_cfg["base_sl_pct"],
+                            "active_zones": [],
+                            "leg_state": {},
+                            "last_checked_ts": "",
+                        }
+                    st["pairs"][pair_name] = {
+                        "last_feed": "",
+                        "last_price": 0.0,
+                        "last_trend": "WAIT",
+                        "last_td_fetch_epoch": 0.0,
+                        "is_connected": True,
+                        "timeframes": migrated_tfs,
+                    }
+                    break
+
         if pair_name not in st["pairs"] or not isinstance(st["pairs"][pair_name], dict):
             st["pairs"][pair_name] = {}
         pst = st["pairs"][pair_name]
@@ -93,13 +127,18 @@ def load_state() -> dict:
                 tst.setdefault("active_zones", [])
                 tst.setdefault("leg_state", {})
                 tst.setdefault("last_checked_ts", "")
+                if need_engine_reseed:
+                    tst["active_zones"] = []
+                    tst["leg_state"] = {}
+                    tst["last_checked_ts"] = ""
 
+    st["engine_ver"] = ENGINE_VER
     return st
 
 
 def save_state(state: dict):
-    if len(state.get("daily_pnl", {})) > 10:
-        keys = sorted(state["daily_pnl"].keys())[-10:]
+    if len(state.get("daily_pnl", {})) > 15:
+        keys = sorted(state["daily_pnl"].keys())[-15:]
         state["daily_pnl"] = {k: state["daily_pnl"][k] for k in keys}
     with open(STATE_FILE, "w") as f:
         json.dump(state, f, indent=2)
@@ -152,17 +191,19 @@ def update_open_trades(
     pair_name: str,
     tf: str,
 ) -> pd.DataFrame:
-    """Checks closed bars of trade's timeframe + live forming candle for instant SL/TP."""
+    """Checks closed bars of trade's timeframe + live forming candle strictly after last closed bar."""
     if trades.empty or closed_df.empty:
         return trades
 
     cfg = PAIRS_CONFIG[pair_name]
     tf_cfg = cfg["tf_params"][tf]
+    tf_min = TF_MINUTES_MAP[tf]
     tst = state["pairs"][pair_name]["timeframes"][tf]
+    aliases = cfg["aliases"]
     now_utc_str = pd.Timestamp.now(tz="UTC").tz_localize(None).strftime("%Y-%m-%d %H:%M:%S")
 
     for idx, t in trades.iterrows():
-        if t["status"] != "OPEN" or t["pair"] != pair_name or t["timeframe"] != tf:
+        if t["status"] != "OPEN" or t["pair"] not in aliases or t["timeframe"] != tf:
             continue
 
         last_seen = pd.to_datetime(t["last_bar_ts"])
@@ -220,8 +261,12 @@ def update_open_trades(
             trades.at[idx, "last_bar_ts"] = ts_str
             last_seen = pd.to_datetime(ts_str)
 
-        # 2. Instant live SL/TP check on forming candle
-        if (not closed_now) and forming_bar is not None and pd.to_datetime(forming_bar["time"]) > last_seen:
+        # 2. Instant live SL/TP check strictly after last closed candle's close time
+        if (
+            (not closed_now)
+            and forming_bar is not None
+            and pd.to_datetime(forming_bar["time"]) >= last_seen + pd.Timedelta(minutes=tf_min)
+        ):
             lo, hi = float(forming_bar["low"]), float(forming_bar["high"])
             if is_buy:
                 if lo <= sl:
@@ -294,21 +339,24 @@ def _format_leg_progress(leg_state: dict) -> str:
     d = "UP" if int(leg_state["active_dir"]) == 1 else "DN"
     sz = abs(float(leg_state["last_same_close"]) - float(leg_state["first_open"]))
     bars = int(leg_state.get("bars", 1))
-    return f"Leg: {d} ${sz:.1f} ({bars}b)"
+    return f"Leg:{d} ${sz:.1f} ({bars}b)"
 
 
 def build_live_dashboard_text(state: dict, trades: pd.DataFrame, now_utc: pd.Timestamp) -> str:
     today_ist = utc_to_ist_date(now_utc)
     day_pnl = float(state["daily_pnl"].get(today_ist, 0.0))
     lines = [
-        f"LIVE MULTI-CANDLE 5m+1m | {now_ist_str()}",
+        f"LIVE QFL (COINBASE BTC + GOLD SPOT | 5m+1m) | {now_ist_str()}",
         f"Capital: ${state['capital']:.2f} | Today (IST): ${day_pnl:+.2f} / -${DAILY_LOSS_LIMIT:.0f}",
         "------------------------------",
     ]
 
     for pair_name in PAIRS_CONFIG:
         pst = state["pairs"][pair_name]
-        lines.append(f"{pair_name}: {pst['last_price']:.2f} | 30m+4H Trend: {pst['last_trend']}")
+        note = get_last_feed_note(pair_name)
+        note_str = f" | Note: {note}" if note and note != "OK" else ""
+        lines.append(f"{pair_name} [{pst['last_feed'] or 'WAIT'}]{note_str}")
+        lines.append(f"  Px: {pst['last_price']:.2f} | 30m+4H Trend: {pst['last_trend']}")
         for tf in ENTRY_TIMEFRAMES:
             tst = pst["timeframes"][tf]
             unused_z = [z for z in tst["active_zones"] if not z.get("used", False)]
@@ -329,7 +377,8 @@ def build_live_dashboard_text(state: dict, trades: pd.DataFrame, now_utc: pd.Tim
         lines.append(f"Open Trades: {len(open_take)}/{MAX_TOTAL_OPEN_TRADES}")
         for _, ot in open_take.iterrows():
             p = ot["pair"]
-            cur_px = float(state["pairs"][p]["last_price"])
+            px_lookup = next((k for k, v in PAIRS_CONFIG.items() if p in v["aliases"]), "")
+            cur_px = float(state["pairs"][px_lookup]["last_price"]) if px_lookup else float(ot["entry"])
             entry = float(ot["entry"])
             sl_dist = max(float(ot["sl_dist"]), 1e-9)
             r_live = ((cur_px - entry) / sl_dist) if ot["direction"] == "BUY" else ((entry - cur_px) / sl_dist)
@@ -349,22 +398,19 @@ def run_one_scan_cycle(state: dict, trades: pd.DataFrame, cycle_num: int) -> pd.
 
     for pair_name, cfg in PAIRS_CONFIG.items():
         pst = state["pairs"][pair_name]
+        aliases = cfg["aliases"]
         try:
-            allow_td = True
-            if cfg["source"] == "gold" and os.getenv("TWELVE_DATA_API_KEY", "").strip():
-                allow_td = (now_epoch - float(pst.get("last_td_fetch_epoch", 0.0))) >= TD_MIN_POLL_SEC
-
+            allow_td = (now_epoch - float(pst.get("last_td_fetch_epoch", 0.0))) >= TD_MIN_POLL_SEC
             dfs, forming_map, feed_name = fetch_dual_market_data_for_pair(pair_name, allow_twelvedata=allow_td)
-            if feed_name == "THROTTLED":
-                print(f"[Cycle {cycle_num}] {pair_name}: TwelveData throttle active (cached px={pst['last_price']:.2f})")
-                continue
+            note = get_last_feed_note(pair_name)
 
             if feed_name == "NONE" or (dfs["5m"].empty and dfs["1m"].empty):
-                notify_pair_disconnect(pst, pair_name, "Insufficient 5m/1m candles from feed")
-                pair_summaries.append(f"{pair_name}: FEED ERROR")
+                notify_pair_disconnect(pst, pair_name, f"Feed error ({note})")
+                pair_summaries.append(f"{pair_name}: FEED ERROR ({note})")
+                print(f"[Cycle {cycle_num}] {pair_name}: FEED ERROR | Note: {note}")
                 continue
 
-            if feed_name.startswith("TwelveData:"):
+            if "TwelveData:" in feed_name:
                 pst["last_td_fetch_epoch"] = now_epoch
 
             pst["last_feed"] = feed_name
@@ -398,7 +444,7 @@ def run_one_scan_cycle(state: dict, trades: pd.DataFrame, cycle_num: int) -> pd.
                 # 1. Update open trades for this (pair, tf)
                 trades = update_open_trades(trades, closed_df, form_bar, state, pair_name, tf)
 
-                # 2. Seed multi-candle leg_state on first run OR after single->multi upgrade
+                # 2. Seed multi-candle leg_state on first run or after engine migration
                 last_checked_str = tst.get("last_checked_ts", "")
                 need_seed = (not last_checked_str) or (not tst.get("leg_state"))
                 if need_seed:
@@ -427,7 +473,6 @@ def run_one_scan_cycle(state: dict, trades: pd.DataFrame, cycle_num: int) -> pd.
                     bar_ts_str = str(bar_ts)
                     age_min = (now_utc - (bar_ts + pd.Timedelta(minutes=tf_min))).total_seconds() / 60.0
 
-                    # Check entry against previously completed multi-candle zones FIRST (zero lookahead)
                     if float(state["capital"]) <= 0.0:
                         if not state.get("capital_alert_sent", False):
                             send_telegram("BOT PAUSED: Shared paper capital $0.00 ho chuka hai.")
@@ -443,8 +488,8 @@ def run_one_scan_cycle(state: dict, trades: pd.DataFrame, cycle_num: int) -> pd.
                                 trades[(trades["status"] == "OPEN") & (trades["decision"] == "TAKE")]
                                 if not trades.empty else pd.DataFrame()
                             )
-                            open_stream_cnt = int(((open_take["pair"] == pair_name) & (open_take["timeframe"] == tf)).sum()) if not open_take.empty else 0
-                            open_pair_cnt = int((open_take["pair"] == pair_name).sum()) if not open_take.empty else 0
+                            open_stream_cnt = int(((open_take["pair"].isin(aliases)) & (open_take["timeframe"] == tf)).sum()) if not open_take.empty else 0
+                            open_pair_cnt = int((open_take["pair"].isin(aliases)).sum()) if not open_take.empty else 0
                             open_total_cnt = len(open_take)
                             delay_ok = (age_min <= tf_cfg["max_delay_min"])
 
@@ -522,7 +567,6 @@ def run_one_scan_cycle(state: dict, trades: pd.DataFrame, cycle_num: int) -> pd.
                                         f"Shared Capital: ${state['capital']:.2f} | Today (IST): ${day_pnl:+.2f}"
                                     )
 
-                    # Update multi-candle leg state with current closed bar
                     advance_leg_and_store_zone(row, tst, tf_cfg["min_move_body"])
                     tst["last_checked_ts"] = bar_ts_str
 
@@ -532,8 +576,9 @@ def run_one_scan_cycle(state: dict, trades: pd.DataFrame, cycle_num: int) -> pd.
                 unused_z = sum(1 for z in tst["active_zones"] if not z.get("used", False))
                 tf_log_parts.append(f"{tf}(new={len(candidate_positions)},sig={new_signals},z={unused_z}/{len(tst['active_zones'])},{_format_leg_progress(tst['leg_state'])})")
 
-            pair_summaries.append(f"{pair_name} [{feed_name}]: Live={live_px:.2f} | 30m+4H={trend_lbl}")
-            print(f"[Cycle {cycle_num} | {now_ist_str()}] {pair_name} Live={live_px:.2f} {trend_lbl} | {' | '.join(tf_log_parts)}")
+            note_log = f" | Note={note}" if note and note != "OK" else ""
+            pair_summaries.append(f"{pair_name} [{feed_name}]: Live={live_px:.2f} | 30m+4H={trend_lbl}{note_log}")
+            print(f"[Cycle {cycle_num} | {now_ist_str()}] {pair_name} ({feed_name}) Live={live_px:.2f} {trend_lbl}{note_log} | {' | '.join(tf_log_parts)}")
 
         except Exception as e:
             notify_pair_disconnect(pst, pair_name, str(e))
@@ -548,15 +593,16 @@ def run_one_scan_cycle(state: dict, trades: pd.DataFrame, cycle_num: int) -> pd.
 
         stat_lines = []
         for p in PAIRS_CONFIG:
+            aliases = PAIRS_CONFIG[p]["aliases"]
             for tf in ENTRY_TIMEFRAMES:
-                sub = take_df[(take_df["pair"] == p) & (take_df["timeframe"] == tf)] if not take_df.empty else take_df
+                sub = take_df[(take_df["pair"].isin(aliases)) & (take_df["timeframe"] == tf)] if not take_df.empty else take_df
                 stat_lines.append(format_stats(f"{p} {tf}", sub))
-        stat_lines.append(format_stats("TOTAL    ", take_df))
+        stat_lines.append(format_stats("TOTAL", take_df))
 
         hdr = (
-            f"QFL MULTI-CANDLE BOT CONNECTED ({today_ist} IST)"
+            f"QFL BOT CONNECTED — COINBASE BTC + GOLD SPOT ({today_ist} IST)"
             if any_first_run
-            else f"Daily QFL Multi-Candle Report ({today_ist} IST)"
+            else f"Daily QFL Report ({today_ist} IST)"
         )
         send_telegram("\n".join([
             hdr,
