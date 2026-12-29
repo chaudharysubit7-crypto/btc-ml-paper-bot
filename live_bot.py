@@ -1,18 +1,17 @@
 import os
 import json
+from datetime import datetime, timezone, timedelta
 import pandas as pd
 
-from datetime import datetime, timezone, timedelta
 from strategy import (
-    STRATEGY_VERSION, SYMBOL, TIMEFRAME, TF_MINUTES, BOT_MODE, EXIT_MODE,
-    TARGET_RR, TRAIL_LOCK_R, TRAIL_AFTER_2R_GAP_R, HARD_TP_RR,
-    LOOKAHEAD_BARS, FEATURE_COLS, STARTING_BALANCE,
-    ML_THRESHOLD, USE_ML_FILTER, MAX_TRADES_PER_DAY, DAILY_MAX_LOSS_R,
-    get_exchange, fetch_ohlcv_df, _resample_1h_to_4h,
-    build_features_and_signals, calc_sl_tp, get_stage_plan, send_telegram
+    PAIRS_CONFIG, TIMEFRAME, TF_MINUTES,
+    START_CAPITAL, FIXED_RISK_USD, DAILY_LOSS_LIMIT,
+    MAX_ACTIVE_ZONES, RR_TARGET, MAX_HOLD_BARS,
+    MAX_OPEN_PER_PAIR, MAX_TOTAL_OPEN_TRADES,
+    fetch_market_data_for_pair, detect_impulse_zone,
+    check_signal_on_bar, send_telegram
 )
 
-MAX_OPEN_TRADES = 1
 MAX_CATCHUP_BARS = 24
 MAX_ENTRY_DELAY_MIN = 20
 
@@ -20,60 +19,74 @@ STORAGE_DIR = os.getenv("BOT_STORAGE_DIR", ".")
 os.makedirs(STORAGE_DIR, exist_ok=True)
 TRADES_FILE = os.path.join(STORAGE_DIR, "trades_log_5m.csv")
 STATE_FILE = os.path.join(STORAGE_DIR, "state_5m.json")
-META_FILE = os.path.join(STORAGE_DIR, "model_meta_5m.json")
 
 COLS = [
-    "id", "entry_time", "last_bar_ts", "side", "source_engine",
-    "trend_state", "confirm_type", "cont_vs_rev", "pause_bars",
-    "is_qfl_touch", "ref_move_id", "ref_move_uses",
-    "entry", "sl", "sl_curr", "tp", "trail_sl", "sl_dist",
-    "qfl_ratio", "matched_h_usd", "confidence", "decision",
-    "stage", "risk_usd", "btc_qty",
-    "trail_active", "tp_hit", "max_r",
-    "status", "exit_time", "exit_price", "net_r", "pnl_usd", "bars_held"
+    "id", "pair", "feed", "entry_time", "last_bar_ts", "direction",
+    "move_size_usd", "qfl_bottom", "qfl_top",
+    "entry", "sl", "tp", "sl_dist", "sl_pct", "risk_usd",
+    "decision", "status", "exit_time", "exit_price",
+    "pnl_usd", "capital_after", "bars_held"
 ]
 STR_COLS = [
-    "id", "entry_time", "last_bar_ts", "side", "source_engine",
-    "trend_state", "confirm_type", "cont_vs_rev", "ref_move_id",
-    "decision", "status", "exit_time"
+    "id", "pair", "feed", "entry_time", "last_bar_ts",
+    "direction", "decision", "status", "exit_time"
 ]
 
 
-def load_state():
-    if os.path.exists(STATE_FILE):
-        with open(STATE_FILE, "r") as f:
-            st = json.load(f)
-            st.setdefault("is_connected", True)
-            return st
+def utc_to_ist_date(ts: pd.Timestamp) -> str:
+    return (ts + pd.Timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d")
+
+
+def now_ist_str() -> str:
+    return (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d %H:%M IST")
+
+
+def _default_pair_state(cfg: dict) -> dict:
     return {
+        "sl_pct": cfg["base_sl_pct"],
+        "active_zones": [],
         "last_checked_ts": "",
-        "last_report_date": "",
-        "balance": STARTING_BALANCE,
+        "last_feed": "",
         "is_connected": True,
     }
 
 
-def save_state(state):
+def load_state() -> dict:
+    if os.path.exists(STATE_FILE):
+        with open(STATE_FILE, "r") as f:
+            st = json.load(f)
+    else:
+        st = {}
+
+    st.setdefault("capital", START_CAPITAL)
+    st.setdefault("daily_pnl", {})
+    st.setdefault("last_report_date", "")
+    st.setdefault("capital_alert_sent", False)
+    st.setdefault("pairs", {})
+
+    for pair_name, cfg in PAIRS_CONFIG.items():
+        if pair_name not in st["pairs"] or not isinstance(st["pairs"][pair_name], dict):
+            st["pairs"][pair_name] = _default_pair_state(cfg)
+        else:
+            pst = st["pairs"][pair_name]
+            pst.setdefault("sl_pct", cfg["base_sl_pct"])
+            pst.setdefault("active_zones", [])
+            pst.setdefault("last_checked_ts", "")
+            pst.setdefault("last_feed", "")
+            pst.setdefault("is_connected", True)
+
+    return st
+
+
+def save_state(state: dict):
+    if len(state.get("daily_pnl", {})) > 10:
+        keys = sorted(state["daily_pnl"].keys())[-10:]
+        state["daily_pnl"] = {k: state["daily_pnl"][k] for k in keys}
     with open(STATE_FILE, "w") as f:
         json.dump(state, f, indent=2)
 
 
-def notify_disconnect(state, reason):
-    if state.get("is_connected", True):
-        now_ist = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d %H:%M IST")
-        send_telegram(f"BOT DISCONNECTED ({now_ist}) - {SYMBOL} {TIMEFRAME}\nReason: {reason}")
-        state["is_connected"] = False
-        save_state(state)
-
-
-def notify_reconnect_if_needed(state):
-    if not state.get("is_connected", True):
-        now_ist = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d %H:%M IST")
-        send_telegram(f"BOT RECONNECTED ({now_ist}) - {SYMBOL} {TIMEFRAME}\nLive scanning resumed.")
-        state["is_connected"] = True
-
-
-def load_trades():
+def load_trades() -> pd.DataFrame:
     if os.path.exists(TRADES_FILE) and os.path.getsize(TRADES_FILE) > 0:
         df = pd.read_csv(TRADES_FILE)
         for c in COLS:
@@ -88,377 +101,332 @@ def load_trades():
     return pd.DataFrame(columns=COLS)
 
 
-def load_models():
-    if not USE_ML_FILTER:
-        return {}
-    version_ok = False
-    if os.path.exists(META_FILE):
-        try:
-            with open(META_FILE, "r") as f:
-                meta = json.load(f)
-            version_ok = (meta.get("strategy_version") == STRATEGY_VERSION)
-        except Exception:
-            version_ok = False
-
-    if not version_ok:
-        return {}
-
-    import joblib
-    models = {}
-    for side in ("long", "short"):
-        path = os.path.join(STORAGE_DIR, f"model_{side}_5m.pkl")
-        if os.path.exists(path):
-            try:
-                m = joblib.load(path)
-                if getattr(m, "n_features_in_", -1) == len(FEATURE_COLS):
-                    models[side] = m
-            except Exception as e:
-                print(f"[WARN] Could not load {path}: {e}")
-    return models
+def notify_pair_disconnect(pst: dict, pair_name: str, reason: str):
+    if pst.get("is_connected", True):
+        send_telegram(f"FEED DISCONNECTED ({now_ist_str()}) - {pair_name} {TIMEFRAME}\nReason: {reason}")
+        pst["is_connected"] = False
 
 
-def _check_daily_guards(trades, bar_ts):
-    if MAX_TRADES_PER_DAY is None and DAILY_MAX_LOSS_R is None:
-        return True
-    if trades.empty:
-        return True
-    ist_day = (bar_ts + pd.Timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d")
-    take_df = trades[trades["decision"] == "TAKE"]
-    if take_df.empty:
-        return True
-    entry_dts = pd.to_datetime(take_df["entry_time"], errors="coerce")
-    same_day = take_df[(entry_dts + pd.Timedelta(hours=5, minutes=30)).dt.strftime("%Y-%m-%d") == ist_day]
-    if MAX_TRADES_PER_DAY is not None and len(same_day) >= MAX_TRADES_PER_DAY:
-        return False
-    if DAILY_MAX_LOSS_R is not None:
-        closed_day = same_day[same_day["status"] != "OPEN"]
-        if not closed_day.empty and float(closed_day["net_r"].sum()) <= -abs(DAILY_MAX_LOSS_R):
-            return False
-    return True
+def notify_pair_reconnect(pst: dict, pair_name: str, feed: str):
+    if not pst.get("is_connected", True):
+        send_telegram(f"FEED RECONNECTED ({now_ist_str()}) - {pair_name} {TIMEFRAME}\nFeed: {feed}")
+        pst["is_connected"] = True
 
 
-def update_open_trades(trades, closed_df, state):
+def add_zone_if_detected(row, active_zones: list, min_move_body: float):
+    zone = detect_impulse_zone(row, min_move_body)
+    if zone is None:
+        return
+    if any(z.get("created_ts") == zone["created_ts"] for z in active_zones):
+        return
+    active_zones.append(zone)
+    while len(active_zones) > MAX_ACTIVE_ZONES:
+        active_zones.pop(0)
+
+
+def update_open_trades(trades: pd.DataFrame, closed_df: pd.DataFrame, state: dict, pair_name: str) -> pd.DataFrame:
     if trades.empty:
         return trades
+
+    cfg = PAIRS_CONFIG[pair_name]
+    pst = state["pairs"][pair_name]
+
     for idx, t in trades.iterrows():
-        if t["status"] != "OPEN":
+        if t["status"] != "OPEN" or t["pair"] != pair_name:
             continue
+
         last_seen = pd.to_datetime(t["last_bar_ts"])
-        future = closed_df[closed_df["timestamp"] > last_seen]
+        future = closed_df[closed_df["time"] > last_seen]
         if future.empty:
             continue
 
-        side = t["side"]
-        is_long = (side == "LONG")
+        direction = str(t["direction"])
+        is_buy = (direction == "BUY")
         entry = float(t["entry"])
-        sl_curr = float(t["sl_curr"])
-        sl_dist = float(t["sl_dist"])
+        sl = float(t["sl"])
         tp = float(t["tp"])
-        if tp <= 0.0 and sl_dist > 0.0:
-            tp = (entry + TARGET_RR * sl_dist) if is_long else (entry - TARGET_RR * sl_dist)
+        sl_dist = float(t["sl_dist"])
         risk_usd = float(t["risk_usd"])
-        trail_active = bool(int(t["trail_active"]))
-        tp_hit = bool(int(t["tp_hit"]))
-        max_r = float(t["max_r"])
         bars_held = int(t["bars_held"])
-        is_take = (t["decision"] == "TAKE")
+        decision = str(t["decision"])
 
         closed_now = False
-        status = "OPEN"
-        realized_r = 0.0
+        outcome = "OPEN"
+        pnl = 0.0
         exit_price = 0.0
         exit_time = ""
 
-        for _, f in future.iterrows():
-            ts_str = str(f["timestamp"])
-            lo, hi, cl = float(f["low"]), float(f["high"]), float(f["close"])
+        for _, fut in future.iterrows():
+            ts_str = str(fut["time"])
+            lo, hi, cl = float(fut["low"]), float(fut["high"]), float(fut["close"])
             bars_held += 1
-            fav_r = ((hi - entry) / sl_dist) if is_long else ((entry - lo) / sl_dist)
-            if fav_r > max_r:
-                max_r = fav_r
 
-            if (lo <= sl_curr) if is_long else (hi >= sl_curr):
-                realized_r = ((sl_curr - entry) / sl_dist) if is_long else ((entry - sl_curr) / sl_dist)
-                status = "WIN_TRAIL" if trail_active else "LOSS"
-                exit_price, exit_time = sl_curr, ts_str
-                closed_now = True
-                break
-
-            if HARD_TP_RR is not None and fav_r >= HARD_TP_RR:
-                tp_hit = True
-                realized_r = float(HARD_TP_RR)
-                status = "WIN_TP"
-                exit_price = (entry + HARD_TP_RR * sl_dist) if is_long else (entry - HARD_TP_RR * sl_dist)
-                exit_time = ts_str
-                closed_now = True
-                break
-
-            if (not trail_active) and (fav_r >= TARGET_RR):
-                trail_active = True
-                tp_hit = True
-                lock_r = max(TRAIL_LOCK_R, fav_r - TRAIL_AFTER_2R_GAP_R) if TRAIL_AFTER_2R_GAP_R > 0 else TRAIL_LOCK_R
-                new_sl = (entry + lock_r * sl_dist) if is_long else (entry - lock_r * sl_dist)
-                sl_curr = max(sl_curr, new_sl) if is_long else min(sl_curr, new_sl)
-                if is_take:
-                    send_telegram(
-                        f"TARGET 1:{TARGET_RR:.0f} HIT - {SYMBOL} {TIMEFRAME} {side}\n"
-                        f"TP Zone {tp:.2f} reached! SL trailed to 1:{lock_r:.2f} ({sl_curr:.2f})\n"
-                        f"Entry: {entry:.2f} | Profit locked"
-                    )
-                if (cl <= sl_curr) if is_long else (cl >= sl_curr):
-                    realized_r = ((sl_curr - entry) / sl_dist) if is_long else ((entry - sl_curr) / sl_dist)
-                    status = "WIN_TRAIL"
-                    exit_price, exit_time = sl_curr, ts_str
+            # Conservative SL check first, then Fixed 1:2 TP (No Trailing)
+            if is_buy:
+                if lo <= sl:
+                    outcome, pnl, exit_price, exit_time = "LOSS (SL)", -risk_usd, sl, ts_str
+                    closed_now = True
+                    break
+                if hi >= tp:
+                    outcome, pnl, exit_price, exit_time = "WIN (1:2 TP)", risk_usd * RR_TARGET, tp, ts_str
+                    closed_now = True
+                    break
+            else:
+                if hi >= sl:
+                    outcome, pnl, exit_price, exit_time = "LOSS (SL)", -risk_usd, sl, ts_str
+                    closed_now = True
+                    break
+                if lo <= tp:
+                    outcome, pnl, exit_price, exit_time = "WIN (1:2 TP)", risk_usd * RR_TARGET, tp, ts_str
                     closed_now = True
                     break
 
-            elif trail_active and TRAIL_AFTER_2R_GAP_R > 0:
-                lock_r = max(TRAIL_LOCK_R, max_r - TRAIL_AFTER_2R_GAP_R)
-                new_sl = (entry + lock_r * sl_dist) if is_long else (entry - lock_r * sl_dist)
-                if (is_long and new_sl > sl_curr + 0.01) or ((not is_long) and new_sl < sl_curr - 0.01):
-                    sl_curr = new_sl
-                    if is_take:
-                        send_telegram(
-                            f"SL TRAILED UP - {SYMBOL} {TIMEFRAME} {side}\n"
-                            f"New SL: {sl_curr:.2f} (1:{lock_r:.2f} locked | Peak: {max_r:.2f}R)"
-                        )
-                if (cl <= sl_curr) if is_long else (cl >= sl_curr):
-                    realized_r = ((sl_curr - entry) / sl_dist) if is_long else ((entry - sl_curr) / sl_dist)
-                    status = "WIN_TRAIL"
-                    exit_price, exit_time = sl_curr, ts_str
-                    closed_now = True
-                    break
-
-            if bars_held >= LOOKAHEAD_BARS:
-                realized_r = ((cl - entry) / sl_dist) if is_long else ((entry - cl) / sl_dist)
-                status = "WIN_TARGET_TIMEOUT" if tp_hit else "TIMEOUT"
+            if bars_held >= MAX_HOLD_BARS:
+                r_mult = ((cl - entry) / sl_dist) if is_buy else ((entry - cl) / sl_dist)
+                pnl = round(r_mult * risk_usd, 2)
+                outcome = "TIMEOUT"
                 exit_price, exit_time = cl, ts_str
                 closed_now = True
                 break
 
             trades.at[idx, "last_bar_ts"] = ts_str
 
-        trades.at[idx, "sl_curr"] = round(sl_curr, 2)
-        trades.at[idx, "trail_active"] = int(trail_active)
-        trades.at[idx, "tp_hit"] = int(tp_hit)
-        trades.at[idx, "max_r"] = round(max_r, 3)
         trades.at[idx, "bars_held"] = bars_held
 
         if closed_now:
-            net_r = realized_r
-            pnl_usd = net_r * risk_usd
-            trades.at[idx, "status"] = status
+            trades.at[idx, "status"] = outcome
             trades.at[idx, "exit_time"] = exit_time
             trades.at[idx, "exit_price"] = round(exit_price, 2)
-            trades.at[idx, "net_r"] = round(net_r, 3)
-            trades.at[idx, "pnl_usd"] = round(pnl_usd, 2)
+            trades.at[idx, "pnl_usd"] = round(pnl, 2)
 
-            if is_take:
-                old_stage = get_stage_plan(state["balance"])["stage"]
-                state["balance"] = round(max(1.0, float(state["balance"]) + pnl_usd), 2)
-                new_st = get_stage_plan(state["balance"])
-                promo = ""
-                if new_st["stage"] > old_stage:
-                    promo = f"\nMILESTONE UP! Stage {old_stage} -> Stage {new_st['stage']} ({new_st['phase']})"
+            if decision == "TAKE":
+                cur_sl = float(pst["sl_pct"])
+                if pnl < 0:
+                    pst["sl_pct"] = round(max(cfg["min_sl_pct"], cur_sl - cfg["sl_step"]), 6)
+                else:
+                    pst["sl_pct"] = round(min(cfg["max_sl_pct"], cur_sl + cfg["sl_step"]), 6)
+
+                state["capital"] = round(max(0.0, float(state["capital"]) + pnl), 2)
+                exit_day = utc_to_ist_date(pd.to_datetime(exit_time))
+                state["daily_pnl"][exit_day] = round(state["daily_pnl"].get(exit_day, 0.0) + pnl, 2)
+                trades.at[idx, "capital_after"] = state["capital"]
+
                 send_telegram(
-                    f"PAPER RESULT [{status}] - {SYMBOL} {TIMEFRAME} {side}\n"
-                    f"Setup: {t['source_engine']} | {t['confirm_type']}\n"
-                    f"Entry: {entry:.2f} -> Exit: {exit_price:.2f} | Max Seen: {max_r:.2f}R\n"
-                    f"Result (No Fee): {net_r:+.2f}R ({pnl_usd:+.2f} USD)\n"
-                    f"Balance: ${state['balance']:.2f} | Stage {new_st['stage']} ({new_st['phase']}) [{new_st['lot_mode']}]{promo}"
+                    f"PAPER RESULT [{outcome}] - {pair_name} ({TIMEFRAME}) {direction}\n"
+                    f"Entry: {entry:.2f} -> Exit: {exit_price:.2f} | Bars: {bars_held}\n"
+                    f"PnL: ${pnl:+.2f} | Shared Today (IST): ${state['daily_pnl'][exit_day]:+.2f}\n"
+                    f"Capital: ${state['capital']:.2f} | Next {cfg['code']} SL%: {pst['sl_pct']*100:.2f}%"
                 )
+            elif decision == "ALERT_ONLY":
+                trades.at[idx, "capital_after"] = state["capital"]
+                send_telegram(
+                    f"ALERT-ONLY RESULT [{outcome}] - {pair_name} ({TIMEFRAME}) {direction}\n"
+                    f"Entry: {entry:.2f} -> Exit: {exit_price:.2f} | Virtual PnL: ${pnl:+.2f}\n"
+                    f"(Daily -${DAILY_LOSS_LIMIT:.0f} limit active — Capital unchanged: ${state['capital']:.2f})"
+                )
+
     return trades
 
 
-def format_stats(label, sub):
+def format_stats(label: str, sub: pd.DataFrame) -> str:
     if sub.empty:
         return f"{label}: 0 closed"
     closed = sub[sub["status"] != "OPEN"]
     if closed.empty:
         return f"{label}: 0 closed"
     cnt = len(closed)
-    tp_hits = int((closed["tp_hit"].astype(int) == 1).sum())
-    losses = int((closed["status"] == "LOSS").sum())
-    net_r = float(closed["net_r"].astype(float).sum())
-    return (
-        f"{label}: {cnt} tr | 1:{TARGET_RR:.0f}+={tp_hits} ({tp_hits/cnt*100:.1f}%) | "
-        f"L={losses} | Total={net_r:+.2f}R"
-    )
+    wins = int((closed["pnl_usd"].astype(float) > 0).sum())
+    losses = cnt - wins
+    pnl = float(closed["pnl_usd"].astype(float).sum())
+    return f"{label}: {cnt} tr | W={wins} L={losses} ({wins/cnt*100:.1f}%) | Net=${pnl:+.2f}"
 
 
 def main():
     state = load_state()
     trades = load_trades()
-    models = load_models()
+    now_utc = pd.Timestamp.now(tz="UTC").tz_localize(None)
+    any_first_run = False
+    pair_summaries = []
 
-    try:
-        ex = get_exchange()
-        # Fast fetch: 450 x 5m (~37.5h, 2 calls) + 300 x 1h (1 call -> resampled to 75 x 4h)
-        df = fetch_ohlcv_df(ex, SYMBOL, TIMEFRAME, total_candles=450, limit=300)
-        if len(df) < 120:
-            notify_disconnect(state, f"Exchange returned only {len(df)} bars")
-            return
-
-        df_1h = fetch_ohlcv_df(ex, SYMBOL, "1h", total_candles=300, limit=300)
-        df_4h = _resample_1h_to_4h(df_1h)
-        if len(df_1h) < 60 or len(df_4h) < 30:
-            notify_disconnect(state, f"Insufficient HTF candles (1h={len(df_1h)}, 4h={len(df_4h)})")
-            return
-
-        full = build_features_and_signals(df, df_1h, df_4h)
-
-        now_utc = pd.Timestamp.now(tz="UTC").tz_localize(None)
-        closed_df = (
-            full[full["timestamp"] + pd.Timedelta(minutes=TF_MINUTES) <= now_utc]
-            .reset_index(drop=True)
-        )
-        if len(closed_df) < 80:
-            notify_disconnect(state, "Not enough closed candles received")
-            return
-
-        notify_reconnect_if_needed(state)
-        trades = update_open_trades(trades, closed_df, state)
-
-        last_checked_str = state.get("last_checked_ts", "")
-        is_first_run = (not last_checked_str)
-        if is_first_run:
-            candidate_positions = [len(closed_df) - 1]
-        else:
-            last_checked_dt = pd.to_datetime(last_checked_str)
-            mask = closed_df["timestamp"] > last_checked_dt
-            candidate_positions = [int(i) for i in closed_df.index[mask].tolist()]
-            if len(candidate_positions) > MAX_CATCHUP_BARS:
-                candidate_positions = candidate_positions[-MAX_CATCHUP_BARS:]
-
-        new_signals_count = 0
-        for pos in candidate_positions:
-            if pos < 1:
+    for pair_name, cfg in PAIRS_CONFIG.items():
+        pst = state["pairs"][pair_name]
+        try:
+            closed_df, feed_name = fetch_market_data_for_pair(pair_name)
+            if len(closed_df) < 30:
+                notify_pair_disconnect(pst, pair_name, f"Insufficient candles ({len(closed_df)})")
+                pair_summaries.append(f"{pair_name}: FEED ERROR")
                 continue
-            row = closed_df.iloc[pos]
-            prev_row = closed_df.iloc[pos - 1]
-            bar_ts = row["timestamp"]
-            bar_ts_str = str(bar_ts)
-            age_min = (now_utc - (bar_ts + pd.Timedelta(minutes=TF_MINUTES))).total_seconds() / 60.0
 
-            side = "LONG" if row["sig_long"] == 1 else ("SHORT" if row["sig_short"] == 1 else None)
-            if side:
-                plan = calc_sl_tp(row, prev_row, side)
-                if plan is not None:
-                    open_take_cnt = (
-                        int(((trades["status"] == "OPEN") & (trades["decision"] == "TAKE")).sum())
-                        if not trades.empty else 0
+            pst["last_feed"] = feed_name
+            notify_pair_reconnect(pst, pair_name, feed_name)
+            trades = update_open_trades(trades, closed_df, state, pair_name)
+
+            last_checked_str = pst.get("last_checked_ts", "")
+            is_first_run = (not last_checked_str)
+            if is_first_run:
+                any_first_run = True
+                for pos in range(1, len(closed_df) - 1):
+                    add_zone_if_detected(closed_df.iloc[pos], pst["active_zones"], cfg["min_move_body"])
+                candidate_positions = [len(closed_df) - 1]
+            else:
+                last_checked_dt = pd.to_datetime(last_checked_str)
+                mask = closed_df["time"] > last_checked_dt
+                candidate_positions = [int(i) for i in closed_df.index[mask].tolist()]
+                if len(candidate_positions) > MAX_CATCHUP_BARS:
+                    candidate_positions = candidate_positions[-MAX_CATCHUP_BARS:]
+
+            new_signals = 0
+            for pos in candidate_positions:
+                if pos < 1:
+                    continue
+                row = closed_df.iloc[pos]
+                prev_row = closed_df.iloc[pos - 1]
+                bar_ts = row["time"]
+                bar_ts_str = str(bar_ts)
+                age_min = (now_utc - (bar_ts + pd.Timedelta(minutes=TF_MINUTES))).total_seconds() / 60.0
+
+                add_zone_if_detected(row, pst["active_zones"], cfg["min_move_body"])
+
+                if float(state["capital"]) <= 0.0:
+                    if not state.get("capital_alert_sent", False):
+                        send_telegram("BOT PAUSED: Shared paper capital $0.00 ho chuka hai.")
+                        state["capital_alert_sent"] = True
+                    pst["last_checked_ts"] = bar_ts_str
+                    continue
+
+                direction, matched_zone = check_signal_on_bar(row, prev_row, pst["active_zones"])
+                if direction and matched_zone is not None:
+                    ist_day = utc_to_ist_date(bar_ts)
+                    day_pnl = float(state["daily_pnl"].get(ist_day, 0.0))
+                    daily_limit_hit = (day_pnl <= -DAILY_LOSS_LIMIT)
+
+                    open_take = (
+                        trades[(trades["status"] == "OPEN") & (trades["decision"] == "TAKE")]
+                        if not trades.empty else pd.DataFrame()
                     )
-                    m = models.get(side.lower())
-                    if m is not None:
-                        X_live = closed_df.iloc[[pos]][FEATURE_COLS]
-                        conf = float(m.predict_proba(X_live)[0][1])
-                        ml_ok = (conf >= ML_THRESHOLD)
-                        mode_tag = f"ML {conf*100:.1f}% (GATE ON)"
-                    else:
-                        conf = 0.0
-                        ml_ok = True
-                        mode_tag = "RAW (QFL+CcP active)"
-
+                    open_pair_cnt = int((open_take["pair"] == pair_name).sum()) if not open_take.empty else 0
+                    open_total_cnt = len(open_take)
                     delay_ok = (age_min <= MAX_ENTRY_DELAY_MIN)
-                    slots_ok = (open_take_cnt < MAX_OPEN_TRADES)
-                    guard_ok = _check_daily_guards(trades, bar_ts)
-                    decision = "TAKE" if (ml_ok and delay_ok and slots_ok and guard_ok) else "SKIP"
 
-                    trade_id = f"{side}_{bar_ts_str.replace(' ', '_')}"
+                    if not delay_ok:
+                        decision = "SKIP"
+                    elif daily_limit_hit:
+                        decision = "ALERT_ONLY"
+                    elif open_pair_cnt < MAX_OPEN_PER_PAIR and open_total_cnt < MAX_TOTAL_OPEN_TRADES:
+                        decision = "TAKE"
+                    else:
+                        decision = "SKIP"
+
+                    trade_id = f"{cfg['code']}_{direction}_{bar_ts_str.replace(' ', '_')}"
                     if trade_id not in trades["id"].values:
-                        st = get_stage_plan(state["balance"])
-                        btc_qty = st["risk_usd"] / plan["sl_dist"]
+                        matched_zone["used"] = True
+
+                        entry = float(row["close"])
+                        used_sl_pct = float(pst["sl_pct"])
+                        sl_dist = entry * used_sl_pct
+                        tp_dist = sl_dist * RR_TARGET
+                        sl_px = (entry - sl_dist) if direction == "BUY" else (entry + sl_dist)
+                        tp_px = (entry + tp_dist) if direction == "BUY" else (entry - tp_dist)
+
                         new_row = {
-                            "id": trade_id, "entry_time": bar_ts_str, "last_bar_ts": bar_ts_str,
-                            "side": side, "source_engine": str(row["source_engine"]),
-                            "trend_state": str(row["trend_state"]),
-                            "confirm_type": str(row["confirm_type"]),
-                            "cont_vs_rev": str(row["cont_vs_rev"]),
-                            "pause_bars": int(row["pause_bars"]),
-                            "is_qfl_touch": int(row["is_qfl_touch"]),
-                            "ref_move_id": str(row["ref_move_id"]),
-                            "ref_move_uses": int(row["ref_move_uses"]),
-                            "entry": round(plan["entry"], 2), "sl": round(plan["sl"], 2),
-                            "sl_curr": round(plan["sl"], 2), "tp": round(plan["tp"], 2),
-                            "trail_sl": round(plan["trail_sl"], 2), "sl_dist": round(plan["sl_dist"], 2),
-                            "qfl_ratio": round(float(row["qfl_ratio"]), 4),
-                            "matched_h_usd": round(float(row["matched_h_usd"]), 2),
-                            "confidence": round(conf, 4), "decision": decision,
-                            "stage": st["stage"], "risk_usd": st["risk_usd"],
-                            "btc_qty": round(btc_qty, 5),
-                            "trail_active": 0, "tp_hit": 0, "max_r": 0.0,
-                            "status": "OPEN", "exit_time": "", "exit_price": 0.0,
-                            "net_r": 0.0, "pnl_usd": 0.0, "bars_held": 0,
+                            "id": trade_id,
+                            "pair": pair_name,
+                            "feed": feed_name,
+                            "entry_time": bar_ts_str,
+                            "last_bar_ts": bar_ts_str,
+                            "direction": direction,
+                            "move_size_usd": matched_zone["move_size"],
+                            "qfl_bottom": matched_zone["bottom"],
+                            "qfl_top": matched_zone["top"],
+                            "entry": round(entry, 2),
+                            "sl": round(sl_px, 2),
+                            "tp": round(tp_px, 2),
+                            "sl_dist": round(sl_dist, 2),
+                            "sl_pct": round(used_sl_pct * 100.0, 3),
+                            "risk_usd": FIXED_RISK_USD,
+                            "decision": decision,
+                            "status": "OPEN",
+                            "exit_time": "",
+                            "exit_price": 0.0,
+                            "pnl_usd": 0.0,
+                            "capital_after": state["capital"],
+                            "bars_held": 0,
                         }
                         if trades.empty:
                             trades = pd.DataFrame([new_row], columns=COLS)
                         else:
                             trades = pd.concat([trades, pd.DataFrame([new_row], columns=COLS)], ignore_index=True)
-                        new_signals_count += 1
+                        new_signals += 1
 
-                        if decision == "TAKE":
+                        if decision in ("TAKE", "ALERT_ONLY"):
                             delay_note = f" | Delay: {age_min:.0f}m" if age_min >= 5 else ""
-                            notional_usd = btc_qty * plan["entry"]
-                            eff_lev = notional_usd / max(1.0, float(state["balance"]))
-                            pause_info = f" | Pause: {int(row['pause_bars'])} bars ({row['cont_vs_rev']})" if int(row["pause_bars"]) > 0 else ""
-                            qfl_info = f" | QFL: ${row['matched_h_usd']:.0f} ({row['qfl_ratio']*100:.1f}%)" if float(row["matched_h_usd"]) > 0 else ""
-                            exit_line = (
-                                f"Target (Fixed 1:{TARGET_RR:.0f}): {plan['tp']:.2f}"
-                                if EXIT_MODE == "FIXED_1_2"
-                                else f"Target (1:{TARGET_RR:.0f}): {plan['tp']:.2f} -> Trail SL (1:{TRAIL_LOCK_R:.1f}): {plan['trail_sl']:.2f}"
+                            hdr = (
+                                f"PAPER TRADE [TAKE {direction}]"
+                                if decision == "TAKE"
+                                else f"ALERT-ONLY [{direction}] (Daily -${DAILY_LOSS_LIMIT:.0f} Limit)"
                             )
                             send_telegram(
-                                f"PAPER TRADE [TAKE {side}] - {SYMBOL} ({TIMEFRAME}){delay_note}\n"
-                                f"Candle (UTC): {bar_ts_str} | Trend: {row['trend_state']}\n"
-                                f"Engine: {row['source_engine']} | Pattern: {row['confirm_type']}{pause_info}{qfl_info}\n"
-                                f"Entry: {plan['entry']:.2f} | SL: {plan['sl']:.2f} (${plan['sl_dist']:.1f})\n"
-                                f"{exit_line}\n"
-                                f"{mode_tag} | No Fee\n"
-                                f"Stage {st['stage']} ({st['phase']}) [{st['lot_mode']}] | Risk: ${st['risk_usd']:.2f} ({st['risk_pct']:.1f}%, range {st['risk_range']})\n"
-                                f"Ref Lot: {st['lot_ref']} (Eq: {st['eq_lot']:.2f} lot) | BTC Qty: {btc_qty:.5f} | Notional: ${notional_usd:.0f} (~{eff_lev:.1f}x)"
+                                f"{hdr} - {pair_name} ({TIMEFRAME}){delay_note}\n"
+                                f"Feed: {feed_name} | Candle (UTC): {bar_ts_str}\n"
+                                f"QFL Zone (0.89-1.0): {matched_zone['bottom']:.2f} - {matched_zone['top']:.2f} (Move: ${matched_zone['move_size']:.2f})\n"
+                                f"Entry: {entry:.2f} | SL: {sl_px:.2f} ({used_sl_pct*100:.2f}%, ${sl_dist:.2f})\n"
+                                f"TP (Fixed 1:{RR_TARGET:.0f}): {tp_px:.2f} (+${FIXED_RISK_USD*RR_TARGET:.0f} / -${FIXED_RISK_USD:.0f})\n"
+                                f"Shared Capital: ${state['capital']:.2f} | Today (IST): ${day_pnl:+.2f}"
                             )
 
-            state["last_checked_ts"] = bar_ts_str
+                pst["last_checked_ts"] = bar_ts_str
 
-        if new_signals_count > 0:
-            trades = update_open_trades(trades, closed_df, state)
+            if new_signals > 0:
+                trades = update_open_trades(trades, closed_df, state, pair_name)
 
-        today_ist = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d")
-        if is_first_run or today_ist != state.get("last_report_date", ""):
-            st = get_stage_plan(state["balance"])
-            open_cnt = int((trades["status"] == "OPEN").sum()) if not trades.empty else 0
-            last_trend = str(closed_df.iloc[-1]["trend_state"])
-            exit_lbl = f"Fixed 1:{TARGET_RR:.0f}" if EXIT_MODE == "FIXED_1_2" else f"1:{TARGET_RR:.0f}->1:{TRAIL_LOCK_R:.1f}"
-            header = (
-                f"MMC {TIMEFRAME} QFL+CcP CONNECTED ({today_ist} IST) - {SYMBOL}"
-                if is_first_run
-                else f"Daily MMC Live Report ({today_ist} IST) - {SYMBOL} {TIMEFRAME}"
+            last_row = closed_df.iloc[-1]
+            c_px = float(last_row["close"])
+            trend_lbl = (
+                "BULL" if (c_px > float(last_row["ema_30m"]) and c_px > float(last_row["ema_4h"]))
+                else ("BEAR" if (c_px < float(last_row["ema_30m"]) and c_px < float(last_row["ema_4h"])) else "MIXED")
             )
-            report = "\n".join([
-                header,
-                f"Mode: {BOT_MODE} | Exit: {exit_lbl} | Trend Now: {last_trend} | Fees: OFF",
-                f"ML Filter: {'ON (' + str(list(models.keys())) + ')' if USE_ML_FILTER else 'OFF (Raw Active)'}",
-                format_stats("Raw (All)", trades),
-                format_stats("Bot (TAKE)", trades[trades["decision"] == "TAKE"] if not trades.empty else trades),
-                f"Open Virtual Trades: {open_cnt}",
-                f"Paper Balance: ${state['balance']:.2f} | Stage {st['stage']} ({st['phase']}) [{st['lot_mode']}] | Risk: ${st['risk_usd']:.2f} ({st['risk_pct']:.1f}%, Eq: {st['eq_lot']:.2f} lot)",
-            ])
-            send_telegram(report)
-            state["last_report_date"] = today_ist
+            unused_z = sum(1 for z in pst["active_zones"] if not z.get("used", False))
+            pair_summaries.append(
+                f"{pair_name} [{feed_name}]: Close={c_px:.2f} | 30m+4H={trend_lbl} | Zones={unused_z}/{len(pst['active_zones'])} | SL%={pst['sl_pct']*100:.2f}%"
+            )
+            print(
+                f"[{pst['last_checked_ts']}] {pair_name} ({feed_name}) Close={c_px:.2f} | "
+                f"Trend={trend_lbl} | Scanned={len(candidate_positions)} | New={new_signals} | "
+                f"Zones={unused_z}/{len(pst['active_zones'])} | SL%={pst['sl_pct']*100:.2f}%"
+            )
 
-        trades.to_csv(TRADES_FILE, index=False)
-        save_state(state)
+        except Exception as e:
+            notify_pair_disconnect(pst, pair_name, str(e))
+            pair_summaries.append(f"{pair_name}: ERROR ({e})")
+            print(f"[ERROR] {pair_name}: {e}")
 
-        last_close = float(closed_df.iloc[-1]["close"])
-        open_all = int((trades["status"] == "OPEN").sum()) if not trades.empty else 0
-        print(
-            f"[{state['last_checked_ts']}] Mode={BOT_MODE} | Exit={EXIT_MODE} | Trend={closed_df.iloc[-1]['trend_state']} | "
-            f"Scanned={len(candidate_positions)} | New={new_signals_count} | Close={last_close:.2f} | Open={open_all} | Bal=${state['balance']:.2f}"
+    # Daily IST report + first-run connected message
+    today_ist = utc_to_ist_date(now_utc)
+    if any_first_run or today_ist != state.get("last_report_date", ""):
+        take_df = trades[trades["decision"] == "TAKE"] if not trades.empty else trades
+        btc_df = take_df[take_df["pair"] == "BTC/USD"] if not take_df.empty else take_df
+        xau_df = take_df[take_df["pair"] == "XAU/USD"] if not take_df.empty else take_df
+        open_cnt = int(((trades["status"] == "OPEN") & (trades["decision"] == "TAKE")).sum()) if not trades.empty else 0
+
+        hdr = (
+            f"QFL 2-PAIR BOT CONNECTED ({today_ist} IST) - BTC/USD & XAU/USD ({TIMEFRAME})"
+            if any_first_run
+            else f"Daily QFL 2-Pair Report ({today_ist} IST) - BTC/USD & XAU/USD ({TIMEFRAME})"
         )
+        send_telegram("\n".join([
+            hdr,
+            *pair_summaries,
+            f"Rules: Fixed SL ${FIXED_RISK_USD:.0f} | Fixed TP 1:{RR_TARGET:.0f} (${FIXED_RISK_USD*RR_TARGET:.0f}) | Daily Cap -${DAILY_LOSS_LIMIT:.0f}",
+            format_stats("BTC/USD", btc_df),
+            format_stats("XAU/USD", xau_df),
+            format_stats("TOTAL  ", take_df),
+            f"Open Trades: {open_cnt}/{MAX_TOTAL_OPEN_TRADES} | Shared Capital: ${state['capital']:.2f}",
+        ]))
+        state["last_report_date"] = today_ist
 
-    except Exception as e:
-        notify_disconnect(state, str(e))
-        raise
+    trades.to_csv(TRADES_FILE, index=False)
+    save_state(state)
+    print(f"Done | Shared Capital=${state['capital']:.2f}")
 
 
 if __name__ == "__main__":
