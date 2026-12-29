@@ -10,7 +10,7 @@ from strategy import (
     START_CAPITAL, FIXED_RISK_USD, DAILY_LOSS_LIMIT,
     MAX_ACTIVE_ZONES, RR_TARGET,
     MAX_OPEN_PER_STREAM, MAX_OPEN_PER_PAIR, MAX_TOTAL_OPEN_TRADES,
-    fetch_dual_market_data_for_pair, detect_impulse_zone,
+    fetch_dual_market_data_for_pair, update_multi_candle_leg,
     check_signal_on_bar, send_telegram, upsert_live_status_message
 )
 
@@ -30,7 +30,7 @@ STATE_FILE = os.path.join(STORAGE_DIR, "state_5m.json")
 
 COLS = [
     "id", "pair", "timeframe", "feed", "entry_time", "last_bar_ts", "direction",
-    "move_size_usd", "qfl_bottom", "qfl_top",
+    "move_size_usd", "leg_bars", "qfl_bottom", "qfl_top",
     "entry", "sl", "tp", "sl_dist", "sl_pct", "risk_usd",
     "decision", "status", "exit_time", "exit_price",
     "pnl_usd", "capital_after", "bars_held"
@@ -53,6 +53,7 @@ def _default_tf_state(tf_cfg: dict) -> dict:
     return {
         "sl_pct": tf_cfg["base_sl_pct"],
         "active_zones": [],
+        "leg_state": {},
         "last_checked_ts": "",
     }
 
@@ -85,19 +86,12 @@ def load_state() -> dict:
         for tf in ENTRY_TIMEFRAMES:
             tf_cfg = cfg["tf_params"][tf]
             if tf not in pst["timeframes"] or not isinstance(pst["timeframes"][tf], dict):
-                # Purane 5m-only state ko auto-migrate karein
-                if tf == "5m" and "active_zones" in pst:
-                    pst["timeframes"][tf] = {
-                        "sl_pct": pst.pop("sl_pct", tf_cfg["base_sl_pct"]),
-                        "active_zones": pst.pop("active_zones", []),
-                        "last_checked_ts": pst.pop("last_checked_ts", ""),
-                    }
-                else:
-                    pst["timeframes"][tf] = _default_tf_state(tf_cfg)
+                pst["timeframes"][tf] = _default_tf_state(tf_cfg)
             else:
                 tst = pst["timeframes"][tf]
                 tst.setdefault("sl_pct", tf_cfg["base_sl_pct"])
                 tst.setdefault("active_zones", [])
+                tst.setdefault("leg_state", {})
                 tst.setdefault("last_checked_ts", "")
 
     return st
@@ -138,15 +132,16 @@ def notify_pair_reconnect(pst: dict, pair_name: str, feed: str):
         pst["is_connected"] = True
 
 
-def add_zone_if_detected(row, active_zones: list, min_move_body: float):
-    zone = detect_impulse_zone(row, min_move_body)
+def advance_leg_and_store_zone(row, tst: dict, min_move_body: float):
+    zone = update_multi_candle_leg(row, tst["leg_state"], min_move_body)
     if zone is None:
         return
-    if any(z.get("created_ts") == zone["created_ts"] for z in active_zones):
+    zones = tst["active_zones"]
+    if any(z.get("created_ts") == zone["created_ts"] for z in zones):
         return
-    active_zones.append(zone)
-    while len(active_zones) > MAX_ACTIVE_ZONES:
-        active_zones.pop(0)
+    zones.append(zone)
+    while len(zones) > MAX_ACTIVE_ZONES:
+        zones.pop(0)
 
 
 def update_open_trades(
@@ -293,11 +288,20 @@ def format_stats(label: str, sub: pd.DataFrame) -> str:
     return f"{label}: {cnt} tr | W={wins} L={losses} ({wins/cnt*100:.1f}%) | Net=${pnl:+.2f}"
 
 
+def _format_leg_progress(leg_state: dict) -> str:
+    if not leg_state or "active_dir" not in leg_state:
+        return "Leg: --"
+    d = "UP" if int(leg_state["active_dir"]) == 1 else "DN"
+    sz = abs(float(leg_state["last_same_close"]) - float(leg_state["first_open"]))
+    bars = int(leg_state.get("bars", 1))
+    return f"Leg: {d} ${sz:.1f} ({bars}b)"
+
+
 def build_live_dashboard_text(state: dict, trades: pd.DataFrame, now_utc: pd.Timestamp) -> str:
     today_ist = utc_to_ist_date(now_utc)
     day_pnl = float(state["daily_pnl"].get(today_ist, 0.0))
     lines = [
-        f"LIVE 5m + 1m SCANNER | {now_ist_str()}",
+        f"LIVE MULTI-CANDLE 5m+1m | {now_ist_str()}",
         f"Capital: ${state['capital']:.2f} | Today (IST): ${day_pnl:+.2f} / -${DAILY_LOSS_LIMIT:.0f}",
         "------------------------------",
     ]
@@ -309,8 +313,9 @@ def build_live_dashboard_text(state: dict, trades: pd.DataFrame, now_utc: pd.Tim
             tst = pst["timeframes"][tf]
             unused_z = [z for z in tst["active_zones"] if not z.get("used", False)]
             z_txt = f"{unused_z[-1]['type'][0]} {unused_z[-1]['bottom']:.1f}-{unused_z[-1]['top']:.1f}" if unused_z else "None"
+            leg_txt = _format_leg_progress(tst.get("leg_state", {}))
             lines.append(
-                f"  [{tf}] Zones: {len(unused_z)}/{len(tst['active_zones'])} ({z_txt}) | SL%: {tst['sl_pct']*100:.2f}%"
+                f"  [{tf}] Z:{len(unused_z)}/{len(tst['active_zones'])} ({z_txt}) | {leg_txt} | SL:{tst['sl_pct']*100:.2f}%"
             )
 
     open_take = (
@@ -319,7 +324,7 @@ def build_live_dashboard_text(state: dict, trades: pd.DataFrame, now_utc: pd.Tim
     )
     lines.append("------------------------------")
     if open_take.empty:
-        lines.append(f"Open Trades: 0/{MAX_TOTAL_OPEN_TRADES} (Scanning 5m & 1m QFL + Engulfing)")
+        lines.append(f"Open Trades: 0/{MAX_TOTAL_OPEN_TRADES} (BTC: $500 5m / $100 1m | XAU: $5 5m / $2 1m)")
     else:
         lines.append(f"Open Trades: {len(open_take)}/{MAX_TOTAL_OPEN_TRADES}")
         for _, ot in open_take.iterrows():
@@ -365,7 +370,6 @@ def run_one_scan_cycle(state: dict, trades: pd.DataFrame, cycle_num: int) -> pd.
             pst["last_feed"] = feed_name
             notify_pair_reconnect(pst, pair_name, feed_name)
 
-            # Live price: prefer 1m forming bar -> 5m forming bar -> latest closed candle
             live_form = forming_map.get("1m") or forming_map.get("5m")
             ref_closed = dfs["1m"] if not dfs["1m"].empty else dfs["5m"]
             live_px = float(live_form["close"]) if live_form is not None else float(ref_closed.iloc[-1]["close"])
@@ -394,13 +398,16 @@ def run_one_scan_cycle(state: dict, trades: pd.DataFrame, cycle_num: int) -> pd.
                 # 1. Update open trades for this (pair, tf)
                 trades = update_open_trades(trades, closed_df, form_bar, state, pair_name, tf)
 
-                # 2. Scan newly closed candles on this timeframe
+                # 2. Seed multi-candle leg_state on first run OR after single->multi upgrade
                 last_checked_str = tst.get("last_checked_ts", "")
-                is_first_run = (not last_checked_str)
-                if is_first_run:
-                    any_first_run = True
-                    for pos in range(1, len(closed_df) - 1):
-                        add_zone_if_detected(closed_df.iloc[pos], tst["active_zones"], tf_cfg["min_move_body"])
+                need_seed = (not last_checked_str) or (not tst.get("leg_state"))
+                if need_seed:
+                    if not last_checked_str:
+                        any_first_run = True
+                    tst["active_zones"] = []
+                    tst["leg_state"] = {}
+                    for pos in range(0, len(closed_df) - 1):
+                        advance_leg_and_store_zone(closed_df.iloc[pos], tst, tf_cfg["min_move_body"])
                     candidate_positions = [len(closed_df) - 1]
                 else:
                     last_checked_dt = pd.to_datetime(last_checked_str)
@@ -420,108 +427,110 @@ def run_one_scan_cycle(state: dict, trades: pd.DataFrame, cycle_num: int) -> pd.
                     bar_ts_str = str(bar_ts)
                     age_min = (now_utc - (bar_ts + pd.Timedelta(minutes=tf_min))).total_seconds() / 60.0
 
-                    add_zone_if_detected(row, tst["active_zones"], tf_cfg["min_move_body"])
-
+                    # Check entry against previously completed multi-candle zones FIRST (zero lookahead)
                     if float(state["capital"]) <= 0.0:
                         if not state.get("capital_alert_sent", False):
                             send_telegram("BOT PAUSED: Shared paper capital $0.00 ho chuka hai.")
                             state["capital_alert_sent"] = True
-                        tst["last_checked_ts"] = bar_ts_str
-                        continue
+                    else:
+                        direction, matched_zone = check_signal_on_bar(row, prev_row, tst["active_zones"])
+                        if direction and matched_zone is not None:
+                            ist_day = utc_to_ist_date(bar_ts)
+                            day_pnl = float(state["daily_pnl"].get(ist_day, 0.0))
+                            daily_limit_hit = (day_pnl <= -DAILY_LOSS_LIMIT)
 
-                    direction, matched_zone = check_signal_on_bar(row, prev_row, tst["active_zones"])
-                    if direction and matched_zone is not None:
-                        ist_day = utc_to_ist_date(bar_ts)
-                        day_pnl = float(state["daily_pnl"].get(ist_day, 0.0))
-                        daily_limit_hit = (day_pnl <= -DAILY_LOSS_LIMIT)
+                            open_take = (
+                                trades[(trades["status"] == "OPEN") & (trades["decision"] == "TAKE")]
+                                if not trades.empty else pd.DataFrame()
+                            )
+                            open_stream_cnt = int(((open_take["pair"] == pair_name) & (open_take["timeframe"] == tf)).sum()) if not open_take.empty else 0
+                            open_pair_cnt = int((open_take["pair"] == pair_name).sum()) if not open_take.empty else 0
+                            open_total_cnt = len(open_take)
+                            delay_ok = (age_min <= tf_cfg["max_delay_min"])
 
-                        open_take = (
-                            trades[(trades["status"] == "OPEN") & (trades["decision"] == "TAKE")]
-                            if not trades.empty else pd.DataFrame()
-                        )
-                        open_stream_cnt = int(((open_take["pair"] == pair_name) & (open_take["timeframe"] == tf)).sum()) if not open_take.empty else 0
-                        open_pair_cnt = int((open_take["pair"] == pair_name).sum()) if not open_take.empty else 0
-                        open_total_cnt = len(open_take)
-                        delay_ok = (age_min <= tf_cfg["max_delay_min"])
-
-                        if not delay_ok:
-                            decision = "SKIP"
-                        elif daily_limit_hit:
-                            decision = "ALERT_ONLY"
-                        elif (
-                            open_stream_cnt < MAX_OPEN_PER_STREAM
-                            and open_pair_cnt < MAX_OPEN_PER_PAIR
-                            and open_total_cnt < MAX_TOTAL_OPEN_TRADES
-                        ):
-                            decision = "TAKE"
-                        else:
-                            decision = "SKIP"
-
-                        trade_id = f"{cfg['code']}_{tf}_{direction}_{bar_ts_str.replace(' ', '_')}"
-                        if trade_id not in trades["id"].values:
-                            matched_zone["used"] = True
-
-                            entry = float(row["close"])
-                            used_sl_pct = float(tst["sl_pct"])
-                            sl_dist = entry * used_sl_pct
-                            tp_dist = sl_dist * RR_TARGET
-                            sl_px = (entry - sl_dist) if direction == "BUY" else (entry + sl_dist)
-                            tp_px = (entry + tp_dist) if direction == "BUY" else (entry - tp_dist)
-
-                            new_row = {
-                                "id": trade_id,
-                                "pair": pair_name,
-                                "timeframe": tf,
-                                "feed": feed_name,
-                                "entry_time": bar_ts_str,
-                                "last_bar_ts": bar_ts_str,
-                                "direction": direction,
-                                "move_size_usd": matched_zone["move_size"],
-                                "qfl_bottom": matched_zone["bottom"],
-                                "qfl_top": matched_zone["top"],
-                                "entry": round(entry, 2),
-                                "sl": round(sl_px, 2),
-                                "tp": round(tp_px, 2),
-                                "sl_dist": round(sl_dist, 2),
-                                "sl_pct": round(used_sl_pct * 100.0, 3),
-                                "risk_usd": FIXED_RISK_USD,
-                                "decision": decision,
-                                "status": "OPEN",
-                                "exit_time": "",
-                                "exit_price": 0.0,
-                                "pnl_usd": 0.0,
-                                "capital_after": state["capital"],
-                                "bars_held": 0,
-                            }
-                            if trades.empty:
-                                trades = pd.DataFrame([new_row], columns=COLS)
+                            if not delay_ok:
+                                decision = "SKIP"
+                            elif daily_limit_hit:
+                                decision = "ALERT_ONLY"
+                            elif (
+                                open_stream_cnt < MAX_OPEN_PER_STREAM
+                                and open_pair_cnt < MAX_OPEN_PER_PAIR
+                                and open_total_cnt < MAX_TOTAL_OPEN_TRADES
+                            ):
+                                decision = "TAKE"
                             else:
-                                trades = pd.concat([trades, pd.DataFrame([new_row], columns=COLS)], ignore_index=True)
-                            new_signals += 1
+                                decision = "SKIP"
 
-                            if decision in ("TAKE", "ALERT_ONLY"):
-                                delay_note = f" | Delay: {age_min:.0f}m" if age_min >= 2 else ""
-                                hdr = (
-                                    f"PAPER TRADE [TAKE {direction}]"
-                                    if decision == "TAKE"
-                                    else f"ALERT-ONLY [{direction}] (Daily -${DAILY_LOSS_LIMIT:.0f} Limit)"
-                                )
-                                send_telegram(
-                                    f"{hdr} - {pair_name} ({tf}){delay_note}\n"
-                                    f"Feed: {feed_name} | Candle (UTC): {bar_ts_str}\n"
-                                    f"QFL Zone (0.89-1.0): {matched_zone['bottom']:.2f} - {matched_zone['top']:.2f} (Move: ${matched_zone['move_size']:.2f})\n"
-                                    f"Entry: {entry:.2f} | SL: {sl_px:.2f} ({used_sl_pct*100:.2f}%, ${sl_dist:.2f})\n"
-                                    f"TP (Fixed 1:{RR_TARGET:.0f}): {tp_px:.2f} (+${FIXED_RISK_USD*RR_TARGET:.0f} / -${FIXED_RISK_USD:.0f})\n"
-                                    f"Shared Capital: ${state['capital']:.2f} | Today (IST): ${day_pnl:+.2f}"
-                                )
+                            trade_id = f"{cfg['code']}_{tf}_{direction}_{bar_ts_str.replace(' ', '_')}"
+                            if trade_id not in trades["id"].values:
+                                matched_zone["used"] = True
 
+                                entry = float(row["close"])
+                                used_sl_pct = float(tst["sl_pct"])
+                                sl_dist = entry * used_sl_pct
+                                tp_dist = sl_dist * RR_TARGET
+                                sl_px = (entry - sl_dist) if direction == "BUY" else (entry + sl_dist)
+                                tp_px = (entry + tp_dist) if direction == "BUY" else (entry - tp_dist)
+                                leg_bars = int(matched_zone.get("bars", 1))
+
+                                new_row = {
+                                    "id": trade_id,
+                                    "pair": pair_name,
+                                    "timeframe": tf,
+                                    "feed": feed_name,
+                                    "entry_time": bar_ts_str,
+                                    "last_bar_ts": bar_ts_str,
+                                    "direction": direction,
+                                    "move_size_usd": matched_zone["move_size"],
+                                    "leg_bars": leg_bars,
+                                    "qfl_bottom": matched_zone["bottom"],
+                                    "qfl_top": matched_zone["top"],
+                                    "entry": round(entry, 2),
+                                    "sl": round(sl_px, 2),
+                                    "tp": round(tp_px, 2),
+                                    "sl_dist": round(sl_dist, 2),
+                                    "sl_pct": round(used_sl_pct * 100.0, 3),
+                                    "risk_usd": FIXED_RISK_USD,
+                                    "decision": decision,
+                                    "status": "OPEN",
+                                    "exit_time": "",
+                                    "exit_price": 0.0,
+                                    "pnl_usd": 0.0,
+                                    "capital_after": state["capital"],
+                                    "bars_held": 0,
+                                }
+                                if trades.empty:
+                                    trades = pd.DataFrame([new_row], columns=COLS)
+                                else:
+                                    trades = pd.concat([trades, pd.DataFrame([new_row], columns=COLS)], ignore_index=True)
+                                new_signals += 1
+
+                                if decision in ("TAKE", "ALERT_ONLY"):
+                                    delay_note = f" | Delay: {age_min:.0f}m" if age_min >= 2 else ""
+                                    hdr = (
+                                        f"PAPER TRADE [TAKE {direction}]"
+                                        if decision == "TAKE"
+                                        else f"ALERT-ONLY [{direction}] (Daily -${DAILY_LOSS_LIMIT:.0f} Limit)"
+                                    )
+                                    send_telegram(
+                                        f"{hdr} - {pair_name} ({tf}){delay_note}\n"
+                                        f"Feed: {feed_name} | Candle (UTC): {bar_ts_str}\n"
+                                        f"Multi-Candle QFL (0.89-1.0): {matched_zone['bottom']:.2f} - {matched_zone['top']:.2f} "
+                                        f"(Move: ${matched_zone['move_size']:.2f} / {leg_bars} bars)\n"
+                                        f"Entry: {entry:.2f} | SL: {sl_px:.2f} ({used_sl_pct*100:.2f}%, ${sl_dist:.2f})\n"
+                                        f"TP (Fixed 1:{RR_TARGET:.0f}): {tp_px:.2f} (+${FIXED_RISK_USD*RR_TARGET:.0f} / -${FIXED_RISK_USD:.0f})\n"
+                                        f"Shared Capital: ${state['capital']:.2f} | Today (IST): ${day_pnl:+.2f}"
+                                    )
+
+                    # Update multi-candle leg state with current closed bar
+                    advance_leg_and_store_zone(row, tst, tf_cfg["min_move_body"])
                     tst["last_checked_ts"] = bar_ts_str
 
                 if new_signals > 0:
                     trades = update_open_trades(trades, closed_df, form_bar, state, pair_name, tf)
 
                 unused_z = sum(1 for z in tst["active_zones"] if not z.get("used", False))
-                tf_log_parts.append(f"{tf}(new={len(candidate_positions)},sig={new_signals},z={unused_z}/{len(tst['active_zones'])})")
+                tf_log_parts.append(f"{tf}(new={len(candidate_positions)},sig={new_signals},z={unused_z}/{len(tst['active_zones'])},{_format_leg_progress(tst['leg_state'])})")
 
             pair_summaries.append(f"{pair_name} [{feed_name}]: Live={live_px:.2f} | 30m+4H={trend_lbl}")
             print(f"[Cycle {cycle_num} | {now_ist_str()}] {pair_name} Live={live_px:.2f} {trend_lbl} | {' | '.join(tf_log_parts)}")
@@ -545,14 +554,14 @@ def run_one_scan_cycle(state: dict, trades: pd.DataFrame, cycle_num: int) -> pd.
         stat_lines.append(format_stats("TOTAL    ", take_df))
 
         hdr = (
-            f"QFL 5m+1m BOT CONNECTED ({today_ist} IST)"
+            f"QFL MULTI-CANDLE BOT CONNECTED ({today_ist} IST)"
             if any_first_run
-            else f"Daily QFL 5m+1m Report ({today_ist} IST)"
+            else f"Daily QFL Multi-Candle Report ({today_ist} IST)"
         )
         send_telegram("\n".join([
             hdr,
             *pair_summaries,
-            f"Rules: Fixed SL ${FIXED_RISK_USD:.0f} | Fixed TP 1:{RR_TARGET:.0f} (${FIXED_RISK_USD*RR_TARGET:.0f}) | 5m & 1m Dual Entry",
+            f"Rules: BTC ($500 5m / $100 1m) | XAU ($5 5m / $2 1m) | Fixed SL ${FIXED_RISK_USD:.0f} | Fixed 1:{RR_TARGET:.0f}",
             *stat_lines,
             f"Open Trades: {open_cnt}/{MAX_TOTAL_OPEN_TRADES} | Shared Capital: ${state['capital']:.2f}",
         ]))
