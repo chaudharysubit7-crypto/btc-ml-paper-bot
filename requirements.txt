@@ -1,7 +1,3 @@
-ccxt
+requests
 pandas
 numpy
-requests
-scikit-learn
-lightgbm
-joblib
