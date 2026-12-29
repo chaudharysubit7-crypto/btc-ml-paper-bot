@@ -1,47 +1,55 @@
 name: Live Paper Bot (5m)
 
 on:
+  schedule:
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: bot-repo-write
+  group: live-paper-bot-5m
   cancel-in-progress: false
 
 jobs:
-  scan:
+  run-bot:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
 
-      - name: Set up Python (Cached)
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: "pip"
-          cache-dependency-path: "requirements.txt"
 
-      - name: Install dependencies
-        run: pip install -r requirements.txt
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
 
-      - name: Run 5m live bot
+      - name: Run 2-Pair QFL Live Paper Bot (BTC/USD + XAU/USD)
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
+          BOT_STORAGE_DIR: "."
         run: python live_bot.py
 
-      - name: Save logs & state
-        if: always()
+      - name: Save State & Trade Logs
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add -A
-          if ! git diff --cached --quiet; then
-            git commit -m "chore: update 5m bot state"
-            git pull --rebase origin main || true
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f state_5m.json trades_log_5m.csv || true
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: update 5m bot state & trades [skip ci]"
+            git pull --rebase origin main || git pull --rebase
             git push
+          else
+            echo "No state or log changes to commit."
           fi
