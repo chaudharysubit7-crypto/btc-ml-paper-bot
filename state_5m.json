@@ -9,7 +9,7 @@
     "BTC/USD": {
       "last_feed": "Crypto.com:BTC_USDT",
       "is_connected": true,
-      "last_price": 48389.98,
+      "last_price": 48451.21,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
@@ -47,14 +47,14 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 12:20:00",
+          "last_checked_ts": "2026-12-29 12:25:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 48242.41,
-            "last_same_close": 48380.98,
-            "ext_body": 48380.98,
+            "last_same_close": 48389.98,
+            "ext_body": 48389.98,
             "start_ts": "2026-12-29 12:20:00",
-            "bars": 1
+            "bars": 2
           }
         },
         "1m": {
@@ -91,14 +91,14 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 12:28:00",
+          "last_checked_ts": "2026-12-29 12:33:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 48329.85,
-            "last_same_close": 48395.3,
-            "ext_body": 48395.3,
+            "last_same_close": 48421.31,
+            "ext_body": 48425.01,
             "start_ts": "2026-12-29 12:28:00",
-            "bars": 1
+            "bars": 6
           }
         }
       }
@@ -106,7 +106,7 @@
     "XAU/USD": {
       "last_feed": "Crypto.com:PAXG_USDT",
       "is_connected": true,
-      "last_price": 3571.27,
+      "last_price": 3572.18,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
@@ -144,14 +144,14 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 12:20:00",
+          "last_checked_ts": "2026-12-29 12:25:00",
           "leg_state": {
             "active_dir": -1,
             "first_open": 3572.99,
             "last_same_close": 3571.27,
             "ext_body": 3571.27,
             "start_ts": "2026-12-29 12:20:00",
-            "bars": 1
+            "bars": 2
           }
         },
         "1m": {
@@ -188,14 +188,14 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 12:28:00",
+          "last_checked_ts": "2026-12-29 12:33:00",
           "leg_state": {
-            "active_dir": -1,
-            "first_open": 3572.99,
-            "last_same_close": 3572.48,
-            "ext_body": 3571.27,
-            "start_ts": "2026-12-29 12:19:00",
-            "bars": 10
+            "active_dir": 1,
+            "first_open": 3571.27,
+            "last_same_close": 3572.18,
+            "ext_body": 3572.18,
+            "start_ts": "2026-12-29 12:30:00",
+            "bars": 4
           }
         }
       }
