@@ -9,8 +9,8 @@
     "BTC/USD": {
       "last_feed": "Coinbase:BTC-USD",
       "is_connected": true,
-      "last_price": 48386.82,
-      "last_trend": "MIXED",
+      "last_price": 48157.54,
+      "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
         "5m": {
@@ -47,14 +47,14 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 14:30:00",
+          "last_checked_ts": "2026-12-29 14:35:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 48121.6,
             "last_same_close": 48435.36,
-            "ext_body": 48435.36,
+            "ext_body": 48492.36,
             "start_ts": "2026-12-29 13:50:00",
-            "bars": 9
+            "bars": 10
           }
         },
         "1m": {
@@ -91,14 +91,14 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 14:36:00",
+          "last_checked_ts": "2026-12-29 14:41:00",
           "leg_state": {
-            "active_dir": 1,
-            "first_open": 48478.61,
-            "last_same_close": 48554.38,
-            "ext_body": 48554.38,
-            "start_ts": "2026-12-29 14:34:00",
-            "bars": 3
+            "active_dir": -1,
+            "first_open": 48554.38,
+            "last_same_close": 48201.53,
+            "ext_body": 48201.52,
+            "start_ts": "2026-12-29 14:37:00",
+            "bars": 5
           }
         }
       }
@@ -106,7 +106,7 @@
     "XAU/USD": {
       "last_feed": "TradingView:OANDA:XAUUSD",
       "is_connected": true,
-      "last_price": 3582.74,
+      "last_price": 3578.01,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
@@ -144,39 +144,19 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 14:30:00",
+          "last_checked_ts": "2026-12-29 14:35:00",
           "leg_state": {
             "active_dir": -1,
             "first_open": 3597.535,
-            "last_same_close": 3585.695,
-            "ext_body": 3585.695,
+            "last_same_close": 3580.955,
+            "ext_body": 3580.955,
             "start_ts": "2026-12-29 13:35:00",
-            "bars": 12
+            "bars": 13
           }
         },
         "1m": {
           "sl_pct": 0.0006,
           "active_zones": [
-            {
-              "created_ts": "2026-12-29 14:31:00",
-              "start_ts": "2026-12-29 14:30:00",
-              "bars": 2,
-              "type": "BEARISH",
-              "top": 3591.17,
-              "bottom": 3590.82,
-              "move_size": 3.14,
-              "used": false
-            },
-            {
-              "created_ts": "2026-12-29 14:36:00",
-              "start_ts": "2026-12-29 14:31:00",
-              "bars": 6,
-              "type": "BULLISH",
-              "bottom": 3579.9,
-              "top": 3581.14,
-              "move_size": 11.27,
-              "used": false
-            },
             {
               "created_ts": "2026-12-29 14:37:00",
               "start_ts": "2026-12-29 14:36:00",
@@ -186,16 +166,36 @@
               "bottom": 3586.37,
               "move_size": 7.27,
               "used": false
+            },
+            {
+              "created_ts": "2026-12-29 14:40:00",
+              "start_ts": "2026-12-29 14:37:00",
+              "bars": 4,
+              "type": "BULLISH",
+              "bottom": 3576.22,
+              "top": 3577.42,
+              "move_size": 10.95,
+              "used": false
+            },
+            {
+              "created_ts": "2026-12-29 14:41:00",
+              "start_ts": "2026-12-29 14:40:00",
+              "bars": 2,
+              "type": "BEARISH",
+              "top": 3581.0,
+              "bottom": 3580.47,
+              "move_size": 4.78,
+              "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 14:38:00",
+          "last_checked_ts": "2026-12-29 14:43:00",
           "leg_state": {
             "active_dir": -1,
-            "first_open": 3587.17,
-            "last_same_close": 3579.95,
-            "ext_body": 3579.95,
-            "start_ts": "2026-12-29 14:37:00",
-            "bars": 2
+            "first_open": 3581.0,
+            "last_same_close": 3576.225,
+            "ext_body": 3576.225,
+            "start_ts": "2026-12-29 14:41:00",
+            "bars": 3
           }
         }
       }
