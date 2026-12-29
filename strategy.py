@@ -5,7 +5,7 @@ import requests
 import pandas as pd
 
 # ==========================================================
-# SHARED ACCOUNT & DUAL-TIMEFRAME STRATEGY PARAMETERS
+# SHARED ACCOUNT & MULTI-CANDLE DUAL-TF STRATEGY PARAMETERS
 # ==========================================================
 ENTRY_TIMEFRAMES = ["5m", "1m"]
 TF_MINUTES_MAP = {"5m": 5, "1m": 1}
@@ -15,6 +15,7 @@ FIXED_RISK_USD = 5.0           # Fixed $5 risk per trade
 DAILY_LOSS_LIMIT = 20.0        # -$20 shared max daily loss (IST day)
 MAX_ACTIVE_ZONES = 3           # Last 3 unused single-use zones per (pair, tf)
 QFL_RATIO = 0.89               # Grey box: 0.89 to 1.00
+LEG_REV_ATR_MULT = 1.25        # Multi-candle leg reversal sensitivity
 
 RR_TARGET = 2.0                # Fixed 1:2 RR ($10 profit target, no trailing)
 MAX_OPEN_PER_STREAM = 1        # Max 1 open trade per (pair + timeframe)
@@ -29,7 +30,7 @@ PAIRS_CONFIG = {
         "symbols": ["BTC_USDT", "BTC_USD"],
         "tf_params": {
             "5m": {
-                "min_move_body": 500.0,   # $500+ 5m impulse move
+                "min_move_body": 500.0,   # $500+ multi-candle 5m impulse
                 "base_sl_pct": 0.0016,    # 0.16% base SL
                 "min_sl_pct": 0.0012,     # 0.12% min SL
                 "max_sl_pct": 0.0020,     # 0.20% max SL
@@ -38,7 +39,7 @@ PAIRS_CONFIG = {
                 "max_delay_min": 20,
             },
             "1m": {
-                "min_move_body": 100.0,   # $100+ 1m impulse move
+                "min_move_body": 100.0,   # $100+ multi-candle 1m impulse
                 "base_sl_pct": 0.0012,    # 0.12% base SL
                 "min_sl_pct": 0.0008,     # 0.08% min SL
                 "max_sl_pct": 0.0016,     # 0.16% max SL
@@ -56,7 +57,7 @@ PAIRS_CONFIG = {
         "yahoo_symbol": "GC=F",
         "tf_params": {
             "5m": {
-                "min_move_body": 5.0,     # Gold 5m par $500 nahi banta; $5 (~50 pips) rakha hai
+                "min_move_body": 5.0,     # $5.00+ (50 pips) multi-candle 5m Gold impulse
                 "base_sl_pct": 0.0010,    # 0.10% base SL
                 "min_sl_pct": 0.0007,     # 0.07% min SL
                 "max_sl_pct": 0.0015,     # 0.15% max SL
@@ -65,7 +66,7 @@ PAIRS_CONFIG = {
                 "max_delay_min": 20,
             },
             "1m": {
-                "min_move_body": 2.0,     # Gold 1m par $2 (~20 pips)
+                "min_move_body": 2.0,     # $2.00+ (20 pips) multi-candle 1m Gold impulse
                 "base_sl_pct": 0.0007,    # 0.07% base SL
                 "min_sl_pct": 0.0005,     # 0.05% min SL
                 "max_sl_pct": 0.0012,     # 0.12% max SL
@@ -76,11 +77,12 @@ PAIRS_CONFIG = {
         },
     },
 }
+
 CRYPTO_COM_URL = "https://api.crypto.com/exchange/v1/public/get-candlestick"
 TWELVE_DATA_URL = "https://api.twelvedata.com/time_series"
 YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
 
-# In-memory 30-min cache for Twelve Data 4H bars to stay safely within free quota
+# In-memory 30-min cache for Twelve Data 4H bars to protect free daily quota
 _TD_4H_CACHE: Dict[str, Tuple[float, pd.DataFrame]] = {}
 
 
@@ -166,11 +168,24 @@ def _resample_closed(src_df: pd.DataFrame, rule: str, target_min: int, src_min: 
     return res[res["time"] + pd.Timedelta(minutes=target_min) <= last_close].reset_index(drop=True)
 
 
-def _attach_htf_emas(df_entry: pd.DataFrame, entry_min: int, df_30m: pd.DataFrame, df_4h: pd.DataFrame) -> pd.DataFrame:
+def _attach_htf_emas_and_atr(df_entry: pd.DataFrame, entry_min: int, df_30m: pd.DataFrame, df_4h: pd.DataFrame) -> pd.DataFrame:
     if len(df_entry) < 30 or len(df_30m) < EMA_PERIOD or len(df_4h) < EMA_PERIOD:
         return _empty_df()
 
     base = df_entry.sort_values("time").reset_index(drop=True).copy()
+
+    # Wilder ATR-14 for multi-candle leg reversal threshold
+    prev_close = base["close"].shift(1)
+    tr = pd.concat(
+        [
+            base["high"] - base["low"],
+            (base["high"] - prev_close).abs(),
+            (base["low"] - prev_close).abs(),
+        ],
+        axis=1,
+    ).max(axis=1)
+    base["atr_14"] = tr.ewm(alpha=1.0 / 14.0, adjust=False).mean().bfill().fillna(0.0)
+
     base["bar_close_ts"] = base["time"] + pd.Timedelta(minutes=entry_min)
 
     h30 = df_30m.sort_values("time").copy()
@@ -256,8 +271,8 @@ def _fetch_cryptocom_dual_bundle(symbols: list) -> Tuple[Dict[str, pd.DataFrame]
             df_4h = df_4h[df_4h["time"] + pd.Timedelta(minutes=240) <= now_utc].reset_index(drop=True)
 
         dfs = {
-            "5m": _attach_htf_emas(df_5m, 5, df_30m, df_4h),
-            "1m": _attach_htf_emas(df_1m, 1, df_30m, df_4h),
+            "5m": _attach_htf_emas_and_atr(df_5m, 5, df_30m, df_4h),
+            "1m": _attach_htf_emas_and_atr(df_1m, 1, df_30m, df_4h),
         }
         forming = {"5m": form_5m, "1m": form_1m}
         if (not dfs["5m"].empty) or (not dfs["1m"].empty):
@@ -299,7 +314,6 @@ def _fetch_twelvedata_series(symbol: str, interval: str, outputsize: int, api_ke
 
 
 def _fetch_twelvedata_dual_bundle(symbol: str, api_key: str) -> Tuple[Dict[str, pd.DataFrame], Dict[str, Optional[dict]], str]:
-    """Fetches 1min series (resampled to 5m & 30m) + 30-min cached 4H series for zero-lookahead EMA20."""
     now_utc = pd.Timestamp.now(tz="UTC").tz_localize(None)
     raw_1m = _fetch_twelvedata_series(symbol, "1min", 5000, api_key)
     if raw_1m.empty:
@@ -319,7 +333,6 @@ def _fetch_twelvedata_dual_bundle(symbol: str, api_key: str) -> Tuple[Dict[str, 
         if not df_4h.empty:
             _TD_4H_CACHE[symbol] = (now_ep, df_4h)
 
-    # Forming 5m bar built from latest 1m bars after last closed 5m candle
     form_5m = form_1m
     if not df_5m.empty:
         cur_5m_start = df_5m["time"].max() + pd.Timedelta(minutes=5)
@@ -334,8 +347,8 @@ def _fetch_twelvedata_dual_bundle(symbol: str, api_key: str) -> Tuple[Dict[str, 
             }
 
     dfs = {
-        "5m": _attach_htf_emas(df_5m, 5, df_30m, df_4h).tail(300).reset_index(drop=True),
-        "1m": _attach_htf_emas(df_1m, 1, df_30m, df_4h).tail(300).reset_index(drop=True),
+        "5m": _attach_htf_emas_and_atr(df_5m, 5, df_30m, df_4h).tail(300).reset_index(drop=True),
+        "1m": _attach_htf_emas_and_atr(df_1m, 1, df_30m, df_4h).tail(300).reset_index(drop=True),
     }
     forming = {"5m": form_5m, "1m": form_1m}
     if (not dfs["5m"].empty) or (not dfs["1m"].empty):
@@ -396,8 +409,8 @@ def _fetch_yahoo_gold_dual_bundle(symbol: str) -> Tuple[Dict[str, pd.DataFrame],
     df_4h = _resample_closed(df_1h, "4h", 240, 60)
 
     dfs = {
-        "5m": _attach_htf_emas(df_5m, 5, df_30m, df_4h).tail(300).reset_index(drop=True),
-        "1m": _attach_htf_emas(df_1m, 1, df_30m, df_4h).tail(300).reset_index(drop=True),
+        "5m": _attach_htf_emas_and_atr(df_5m, 5, df_30m, df_4h).tail(300).reset_index(drop=True),
+        "1m": _attach_htf_emas_and_atr(df_1m, 1, df_30m, df_4h).tail(300).reset_index(drop=True),
     }
     forming = {"5m": form_5m, "1m": form_1m}
     if (not dfs["5m"].empty) or (not dfs["1m"].empty):
@@ -426,33 +439,99 @@ def fetch_dual_market_data_for_pair(pair_name: str, allow_twelvedata: bool = Tru
     return _fetch_yahoo_gold_dual_bundle(cfg["yahoo_symbol"])
 
 
-def detect_impulse_zone(row, min_move_body: float) -> Optional[dict]:
-    """Detects body-to-body impulse candle and returns QFL 0.89-1.00 zone."""
+def update_multi_candle_leg(row, leg_state: dict, min_move_body: float) -> Optional[dict]:
+    """
+    Tracks a multi-candle body-to-body impulse leg (first open -> last same-color close).
+    Finalizes and returns a QFL 0.89-1.00 zone when the leg reverses by >= rev_th
+    and total body-to-body move >= min_move_body. Zero lookahead.
+    """
     o, c = float(row["open"]), float(row["close"])
-    body_low = min(o, c)
-    body_high = max(o, c)
-    body_size = body_high - body_low
+    atr = float(row.get("atr_14", 0.0))
+    ts_str = str(row["time"])
+    b_hi, b_lo = max(o, c), min(o, c)
 
-    if body_size < float(min_move_body):
+    if not leg_state or "active_dir" not in leg_state:
+        active_dir = 1 if c >= o else -1
+        leg_state.clear()
+        leg_state.update({
+            "active_dir": active_dir,
+            "first_open": o,
+            "last_same_close": c,
+            "ext_body": b_hi if active_dir == 1 else b_lo,
+            "start_ts": ts_str,
+            "bars": 1,
+        })
         return None
 
-    if c > o:
-        qfl_top = body_high
-        qfl_bottom = body_low + QFL_RATIO * body_size
-        zone_type = "BEARISH"
-    else:
-        qfl_bottom = body_low
-        qfl_top = body_high - QFL_RATIO * body_size
-        zone_type = "BULLISH"
+    rev_th = max(atr * LEG_REV_ATR_MULT, float(min_move_body) * 0.25)
+    completed_zone = None
 
-    return {
-        "created_ts": str(row["time"]),
-        "type": zone_type,
-        "top": round(qfl_top, 2),
-        "bottom": round(qfl_bottom, 2),
-        "move_size": round(body_size, 2),
-        "used": False,
-    }
+    if int(leg_state["active_dir"]) == 1:
+        if c > o and c >= float(leg_state["last_same_close"]):
+            leg_state["last_same_close"] = c
+        if b_hi >= float(leg_state["ext_body"]):
+            leg_state["ext_body"] = b_hi
+        leg_state["bars"] = int(leg_state.get("bars", 1)) + 1
+
+        if (float(leg_state["ext_body"]) - b_lo) >= rev_th:
+            leg_low = float(leg_state["first_open"])
+            leg_high = float(leg_state["last_same_close"])
+            leg_sz = max(0.0, leg_high - leg_low)
+            if leg_sz >= float(min_move_body):
+                completed_zone = {
+                    "created_ts": ts_str,
+                    "start_ts": str(leg_state.get("start_ts", ts_str)),
+                    "bars": int(leg_state["bars"]),
+                    "type": "BEARISH",
+                    "top": round(leg_high, 2),
+                    "bottom": round(leg_low + QFL_RATIO * leg_sz, 2),
+                    "move_size": round(leg_sz, 2),
+                    "used": False,
+                }
+            # Flip into new DOWN leg
+            new_start = float(leg_state["ext_body"])
+            leg_state.update({
+                "active_dir": -1,
+                "first_open": new_start,
+                "last_same_close": c if c < o else b_lo,
+                "ext_body": b_lo,
+                "start_ts": ts_str,
+                "bars": 1,
+            })
+    else:
+        if c < o and c <= float(leg_state["last_same_close"]):
+            leg_state["last_same_close"] = c
+        if b_lo <= float(leg_state["ext_body"]):
+            leg_state["ext_body"] = b_lo
+        leg_state["bars"] = int(leg_state.get("bars", 1)) + 1
+
+        if (b_hi - float(leg_state["ext_body"])) >= rev_th:
+            leg_high = float(leg_state["first_open"])
+            leg_low = float(leg_state["last_same_close"])
+            leg_sz = max(0.0, leg_high - leg_low)
+            if leg_sz >= float(min_move_body):
+                completed_zone = {
+                    "created_ts": ts_str,
+                    "start_ts": str(leg_state.get("start_ts", ts_str)),
+                    "bars": int(leg_state["bars"]),
+                    "type": "BULLISH",
+                    "bottom": round(leg_low, 2),
+                    "top": round(leg_high - QFL_RATIO * leg_sz, 2),
+                    "move_size": round(leg_sz, 2),
+                    "used": False,
+                }
+            # Flip into new UP leg
+            new_start = float(leg_state["ext_body"])
+            leg_state.update({
+                "active_dir": 1,
+                "first_open": new_start,
+                "last_same_close": c if c > o else b_hi,
+                "ext_body": b_hi,
+                "start_ts": ts_str,
+                "bars": 1,
+            })
+
+    return completed_zone
 
 
 def check_signal_on_bar(row, prev_row, active_zones: list) -> Tuple[Optional[str], Optional[dict]]:
