@@ -32,17 +32,17 @@
           "used": false
         }
       ],
-      "last_checked_ts": "2026-12-29 11:00:00",
+      "last_checked_ts": "2026-12-29 11:05:00",
       "last_feed": "Crypto.com:BTC_USDT",
       "is_connected": true,
-      "last_price": 48284.34,
+      "last_price": 48249.31,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0
     },
     "XAU/USD": {
       "sl_pct": 0.001,
       "active_zones": [],
-      "last_checked_ts": "2026-12-29 11:00:00",
+      "last_checked_ts": "2026-12-29 11:05:00",
       "last_feed": "Crypto.com:PAXG_USDT",
       "is_connected": true,
       "last_price": 3575.57,
