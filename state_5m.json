@@ -10,7 +10,7 @@
     "BTC/USD": {
       "last_feed": "Coinbase:BTC-USD",
       "is_connected": true,
-      "last_price": 48028.09,
+      "last_price": 48017.85,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
@@ -48,14 +48,14 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 22:00:00",
+          "last_checked_ts": "2026-12-29 22:05:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 47704.9,
-            "last_same_close": 48086.54,
-            "ext_body": 48086.54,
+            "last_same_close": 48067.66,
+            "ext_body": 48086.53,
             "start_ts": "2026-12-29 20:05:00",
-            "bars": 24
+            "bars": 25
           }
         },
         "1m": {
@@ -86,20 +86,20 @@
               "start_ts": "2026-12-29 21:53:00",
               "bars": 10,
               "type": "BEARISH",
-              "top": 48105.08,
-              "bottom": 48091.32,
-              "move_size": 125.08,
+              "top": 48102.88,
+              "bottom": 48089.36,
+              "move_size": 122.88,
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 22:05:00",
+          "last_checked_ts": "2026-12-29 22:06:00",
           "leg_state": {
             "active_dir": -1,
-            "first_open": 48105.08,
+            "first_open": 48102.88,
             "last_same_close": 48017.74,
             "ext_body": 48017.73,
             "start_ts": "2026-12-29 22:02:00",
-            "bars": 4
+            "bars": 5
           }
         }
       }
