@@ -1,8 +1,13 @@
 import os
+import re
+import json
 import time
+import random
+import string
 from typing import Dict, Optional, Tuple
 import requests
 import pandas as pd
+import websocket
 
 # ==========================================================
 # SHARED ACCOUNT & MULTI-CANDLE DUAL-TF STRATEGY PARAMETERS
@@ -23,11 +28,17 @@ MAX_OPEN_PER_PAIR = 2          # 5m + 1m dono ek saath chal sakte hain
 MAX_TOTAL_OPEN_TRADES = 4      # Total max open across all 4 streams
 EMA_PERIOD = 20                # 30m & 4H EMA20 trend filter
 
+# True = Primary feed fail hone par backup feed use kare
+ENABLE_FALLBACK_FEED = os.getenv("ENABLE_FALLBACK_FEED", "1") == "1"
+
 PAIRS_CONFIG = {
     "BTC/USD": {
         "code": "BTC",
-        "source": "cryptocom",
-        "symbols": ["BTC_USDT", "BTC_USD"],
+        "aliases": ("BTC/USD", "CRYPTO:BTCUSD", "BTC_USDT"),
+        "source": "coinbase",
+        "cb_product": "BTC-USD",
+        "tv_symbols": ["COINBASE:BTCUSD"],
+        "fallback_symbols": ["BTC_USDT", "BTC_USD"],
         "tf_params": {
             "5m": {
                 "min_move_body": 500.0,   # $500+ multi-candle 5m impulse
@@ -51,9 +62,11 @@ PAIRS_CONFIG = {
     },
     "XAU/USD": {
         "code": "XAU",
-        "source": "gold",                 # TwelveData XAU/USD -> Crypto.com PAXG_USDT -> Yahoo GC=F
+        "aliases": ("XAU/USD", "FOREXCOM:XAUUSD"),
+        "source": "gold_spot",
         "td_symbol": "XAU/USD",
-        "proxy_symbols": ["PAXG_USDT", "PAXG_USD"],
+        "tv_symbols": ["OANDA:XAUUSD", "FOREXCOM:XAUUSD", "TVC:GOLD"],
+        "fallback_symbols": ["PAXG_USDT", "PAXG_USD"],
         "yahoo_symbol": "GC=F",
         "tf_params": {
             "5m": {
@@ -78,12 +91,19 @@ PAIRS_CONFIG = {
     },
 }
 
+COINBASE_URL = "https://api.exchange.coinbase.com/products/{product}/candles"
+TV_WS_URL = "wss://data.tradingview.com/socket.io/websocket"
 CRYPTO_COM_URL = "https://api.crypto.com/exchange/v1/public/get-candlestick"
 TWELVE_DATA_URL = "https://api.twelvedata.com/time_series"
 YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
 
-# In-memory 30-min cache for Twelve Data 4H bars to protect free daily quota
-_TD_4H_CACHE: Dict[str, Tuple[float, pd.DataFrame]] = {}
+# In-memory caches & visible feed diagnostics
+_HTF_CACHE: Dict[Tuple, Tuple[float, pd.DataFrame]] = {}
+_LAST_FEED_NOTE: Dict[str, str] = {}
+
+
+def get_last_feed_note(pair_name: str) -> str:
+    return _LAST_FEED_NOTE.get(pair_name, "OK")
 
 
 def send_telegram(message: str) -> Optional[int]:
@@ -135,7 +155,7 @@ def _empty_df() -> pd.DataFrame:
     return pd.DataFrame(columns=["time", "open", "high", "low", "close", "volume"])
 
 
-def _extract_closed_and_forming(raw_df: pd.DataFrame, tf_min: int, now_utc: pd.Timestamp) -> Tuple[pd.DataFrame, Optional[dict]]:
+def _split_closed_and_forming(raw_df: pd.DataFrame, tf_min: int, now_utc: pd.Timestamp) -> Tuple[pd.DataFrame, Optional[dict]]:
     if raw_df.empty:
         return _empty_df(), None
     is_closed = raw_df["time"] + pd.Timedelta(minutes=tf_min) <= now_utc
@@ -185,30 +205,230 @@ def _attach_htf_emas_and_atr(df_entry: pd.DataFrame, entry_min: int, df_30m: pd.
         axis=1,
     ).max(axis=1)
     base["atr_14"] = tr.ewm(alpha=1.0 / 14.0, adjust=False).mean().bfill().fillna(0.0)
-
     base["bar_close_ts"] = base["time"] + pd.Timedelta(minutes=entry_min)
 
-    h30 = df_30m.sort_values("time").copy()
-    h30["ema_30m"] = h30["close"].ewm(span=EMA_PERIOD, adjust=False).mean()
-    h30["htf_close_ts"] = h30["time"] + pd.Timedelta(minutes=30)
+    for htf, mins, col in ((df_30m, 30, "ema_30m"), (df_4h, 240, "ema_4h")):
+        h = htf.sort_values("time").copy()
+        h[col] = h["close"].ewm(span=EMA_PERIOD, adjust=False).mean()
+        h["htf_close_ts"] = h["time"] + pd.Timedelta(minutes=mins)
+        base = pd.merge_asof(
+            base, h[["htf_close_ts", col]],
+            left_on="bar_close_ts", right_on="htf_close_ts", direction="backward"
+        ).drop(columns=["htf_close_ts"])
 
-    h4 = df_4h.sort_values("time").copy()
-    h4["ema_4h"] = h4["close"].ewm(span=EMA_PERIOD, adjust=False).mean()
-    h4["htf_close_ts"] = h4["time"] + pd.Timedelta(minutes=240)
-
-    out = pd.merge_asof(
-        base, h30[["htf_close_ts", "ema_30m"]],
-        left_on="bar_close_ts", right_on="htf_close_ts", direction="backward"
-    ).drop(columns=["htf_close_ts"])
-
-    out = pd.merge_asof(
-        out, h4[["htf_close_ts", "ema_4h"]],
-        left_on="bar_close_ts", right_on="htf_close_ts", direction="backward"
-    ).drop(columns=["htf_close_ts", "bar_close_ts"])
-
-    return out.dropna(subset=["ema_30m", "ema_4h"]).reset_index(drop=True)
+    return base.drop(columns=["bar_close_ts"]).dropna(subset=["ema_30m", "ema_4h"]).reset_index(drop=True)
 
 
+# ==========================================================
+# BTC PRIMARY: COINBASE EXCHANGE REST API (60s, 300s, 3600s)
+# ==========================================================
+def fetch_coinbase_candles(product_id: str, granularity_sec: int) -> Tuple[pd.DataFrame, str]:
+    url = COINBASE_URL.format(product=product_id)
+    headers = {"User-Agent": "Mozilla/5.0"}
+    last_err = ""
+    for att in range(3):
+        try:
+            r = requests.get(url, params={"granularity": int(granularity_sec)}, headers=headers, timeout=12)
+            if r.status_code != 200:
+                last_err = f"HTTP {r.status_code}: {r.text[:80]}"
+                time.sleep(0.5 * (att + 1))
+                continue
+            data = r.json()
+            if not isinstance(data, list) or not data:
+                last_err = "Empty candle list"
+                break
+            # Coinbase schema: [time, low, high, open, close, volume]
+            df = pd.DataFrame(data, columns=["t", "low", "high", "open", "close", "volume"])
+            df["time"] = pd.to_datetime(pd.to_numeric(df["t"], errors="coerce"), unit="s", utc=True).dt.tz_localize(None)
+            for col in ("open", "high", "low", "close", "volume"):
+                df[col] = pd.to_numeric(df[col], errors="coerce").astype(float)
+            df = (
+                df[["time", "open", "high", "low", "close", "volume"]]
+                .dropna()
+                .drop_duplicates(subset=["time"], keep="last")
+                .sort_values("time")
+                .reset_index(drop=True)
+            )
+            return df, ""
+        except Exception as e:
+            last_err = str(e)[:100]
+            time.sleep(0.6 * (att + 1))
+    return _empty_df(), last_err
+
+
+def _fetch_coinbase_dual_bundle(product_id: str) -> Tuple[Dict[str, pd.DataFrame], Dict[str, Optional[dict]], str, str]:
+    now_utc = pd.Timestamp.now(tz="UTC").tz_localize(None)
+    raw_5m, e5 = fetch_coinbase_candles(product_id, 300)
+    raw_1m, e1 = fetch_coinbase_candles(product_id, 60)
+    if raw_5m.empty and raw_1m.empty:
+        return {"5m": _empty_df(), "1m": _empty_df()}, {"5m": None, "1m": None}, "NONE", f"Coinbase err: {e5 or e1}"
+
+    df_5m, form_5m = _split_closed_and_forming(raw_5m, 5, now_utc)
+    df_1m, form_1m = _split_closed_and_forming(raw_1m, 1, now_utc)
+
+    # 30m resampled from 5m (300 x 5m = 25h -> ~50 bars); 4H resampled from 1h (cached 10 min)
+    df_30m = _resample_closed(df_5m, "30min", 30, 5)
+    key = ("coinbase", product_id, "1h")
+    now_ep = time.time()
+    cached = _HTF_CACHE.get(key)
+    if cached is not None and (now_ep - cached[0]) < 600 and len(cached[1]) >= 80:
+        df_1h = cached[1]
+    else:
+        raw_1h, eh = fetch_coinbase_candles(product_id, 3600)
+        if not raw_1h.empty:
+            df_1h = raw_1h[raw_1h["time"] + pd.Timedelta(minutes=60) <= now_utc].reset_index(drop=True)
+            _HTF_CACHE[key] = (now_ep, df_1h)
+        elif cached is not None:
+            df_1h = cached[1]
+        else:
+            return {"5m": _empty_df(), "1m": _empty_df()}, {"5m": None, "1m": None}, "NONE", f"Coinbase 1h err: {eh}"
+
+    df_4h = _resample_closed(df_1h, "4h", 240, 60)
+    dfs = {
+        "5m": _attach_htf_emas_and_atr(df_5m, 5, df_30m, df_4h),
+        "1m": _attach_htf_emas_and_atr(df_1m, 1, df_30m, df_4h),
+    }
+    forming = {"5m": form_5m, "1m": form_1m}
+    if (not dfs["5m"].empty) or (not dfs["1m"].empty):
+        return dfs, forming, f"Coinbase:{product_id}", "OK"
+    return {"5m": _empty_df(), "1m": _empty_df()}, {"5m": None, "1m": None}, "NONE", "Coinbase insufficient HTF bars"
+
+
+# ==========================================================
+# GOLD SPOT PRIMARY (OANDA/FOREXCOM/TVC) + BTC TV BACKUP
+# ==========================================================
+def _tv_wrap(payload: str) -> str:
+    return f"~m~{len(payload)}~m~{payload}"
+
+
+def _tv_msg(func: str, params: list) -> str:
+    return _tv_wrap(json.dumps({"m": func, "p": params}, separators=(",", ":")))
+
+
+def fetch_tradingview_ohlcv(tv_symbol: str, tv_interval: str = "5", n_bars: int = 300, timeout_sec: int = 12) -> Tuple[pd.DataFrame, str]:
+    ws = None
+    try:
+        ws = websocket.create_connection(
+            TV_WS_URL,
+            timeout=timeout_sec,
+            header={
+                "Origin": "https://www.tradingview.com",
+                "User-Agent": "Mozilla/5.0",
+            },
+        )
+        cs = "cs_" + "".join(random.choices(string.ascii_lowercase, k=12))
+        sym_cfg = json.dumps({"symbol": tv_symbol, "adjustment": "splits"}, separators=(",", ":"))
+
+        ws.send(_tv_msg("set_auth_token", ["unauthorized_user_token"]))
+        ws.send(_tv_msg("chart_create_session", [cs, ""]))
+        ws.send(_tv_msg("resolve_symbol", [cs, "symbol_1", f"={sym_cfg}"]))
+        ws.send(_tv_msg("create_series", [cs, "s1", "s1", "symbol_1", str(tv_interval), int(n_bars)]))
+        ws.send(_tv_msg("switch_timezone", [cs, "Etc/UTC"]))
+
+        bars = []
+        deadline = time.time() + timeout_sec
+        while time.time() < deadline:
+            raw = ws.recv()
+            if not raw:
+                break
+            parts = [p for p in re.split(r"~m~\d+~m~", raw) if p]
+            done = False
+            for part in parts:
+                if part.startswith("~h~"):
+                    ws.send(_tv_wrap(part))
+                    continue
+                if not part.startswith("{"):
+                    continue
+                try:
+                    msg = json.loads(part)
+                except Exception:
+                    continue
+
+                m_type = msg.get("m", "")
+                p_val = msg.get("p", [])
+                if m_type in ("symbol_error", "series_error", "critical_error"):
+                    return _empty_df(), f"TV {m_type}: {str(p_val)[:90]}"
+
+                if m_type in ("timescale_update", "du") and len(p_val) > 1 and isinstance(p_val[1], dict):
+                    s1 = p_val[1].get("s1")
+                    if isinstance(s1, dict) and isinstance(s1.get("s"), list):
+                        for item in s1["s"]:
+                            v = item.get("v", [])
+                            if len(v) >= 5 and all(x is not None for x in v[:5]):
+                                vol = float(v[5]) if (len(v) > 5 and v[5] is not None) else 0.0
+                                bars.append((float(v[0]), float(v[1]), float(v[2]), float(v[3]), float(v[4]), vol))
+
+                if m_type == "series_completed" and bars:
+                    done = True
+            if done:
+                break
+
+        if not bars:
+            return _empty_df(), f"TV timeout/no bars ({tv_symbol} {tv_interval})"
+
+        df = pd.DataFrame(bars, columns=["t", "open", "high", "low", "close", "volume"])
+        df["time"] = pd.to_datetime(df["t"], unit="s", utc=True).dt.tz_localize(None)
+        df = (
+            df[["time", "open", "high", "low", "close", "volume"]]
+            .dropna()
+            .drop_duplicates(subset=["time"], keep="last")
+            .sort_values("time")
+            .reset_index(drop=True)
+        )
+        return df, ""
+    except Exception as e:
+        return _empty_df(), f"TV WS err ({tv_symbol}): {str(e)[:90]}"
+    finally:
+        if ws is not None:
+            try:
+                ws.close()
+            except Exception:
+                pass
+
+
+def _get_tv_htf_cached(tv_symbol: str, tv_interval: str, mins: int, n_bars: int, ttl_sec: int, now_utc: pd.Timestamp) -> Tuple[pd.DataFrame, str]:
+    key = ("tv", tv_symbol, tv_interval)
+    now_ep = time.time()
+    cached = _HTF_CACHE.get(key)
+    if cached is not None and (now_ep - cached[0]) < ttl_sec and len(cached[1]) >= EMA_PERIOD:
+        return cached[1], ""
+    raw, err = fetch_tradingview_ohlcv(tv_symbol, tv_interval, n_bars)
+    if not raw.empty:
+        closed = raw[raw["time"] + pd.Timedelta(minutes=mins) <= now_utc].reset_index(drop=True)
+        if len(closed) >= EMA_PERIOD:
+            _HTF_CACHE[key] = (now_ep, closed)
+            return closed, ""
+    return (cached[1] if cached is not None else _empty_df()), err
+
+
+def _fetch_tv_dual_bundle(tv_symbol: str) -> Tuple[Dict[str, pd.DataFrame], Dict[str, Optional[dict]], str, str]:
+    now_utc = pd.Timestamp.now(tz="UTC").tz_localize(None)
+    raw_5m, e5 = fetch_tradingview_ohlcv(tv_symbol, "5", 300)
+    raw_1m, e1 = fetch_tradingview_ohlcv(tv_symbol, "1", 300)
+    if raw_5m.empty and raw_1m.empty:
+        return {"5m": _empty_df(), "1m": _empty_df()}, {"5m": None, "1m": None}, "NONE", (e5 or e1)
+
+    df_5m, form_5m = _split_closed_and_forming(raw_5m, 5, now_utc)
+    df_1m, form_1m = _split_closed_and_forming(raw_1m, 1, now_utc)
+
+    df_30m, e30 = _get_tv_htf_cached(tv_symbol, "30", 30, 120, 300, now_utc)
+    if len(df_30m) < EMA_PERIOD and not df_5m.empty:
+        df_30m = _resample_closed(df_5m, "30min", 30, 5)
+    df_4h, e4h = _get_tv_htf_cached(tv_symbol, "240", 240, 100, 900, now_utc)
+
+    dfs = {
+        "5m": _attach_htf_emas_and_atr(df_5m, 5, df_30m, df_4h),
+        "1m": _attach_htf_emas_and_atr(df_1m, 1, df_30m, df_4h),
+    }
+    forming = {"5m": form_5m, "1m": form_1m}
+    if (not dfs["5m"].empty) or (not dfs["1m"].empty):
+        return dfs, forming, f"TradingView:{tv_symbol}", "OK"
+    return {"5m": _empty_df(), "1m": _empty_df()}, {"5m": None, "1m": None}, "NONE", (e4h or e30 or "Insufficient TV bars")
+
+
+# ==========================================================
+# BACKUP FALLBACKS (TwelveData / Crypto.com / Yahoo)
+# ==========================================================
 def fetch_cryptocom_candles(instrument: str, timeframe: str, count: int = 300) -> pd.DataFrame:
     candidates = [timeframe]
     if timeframe.lower() == "4h":
@@ -220,9 +440,9 @@ def fetch_cryptocom_candles(instrument: str, timeframe: str, count: int = 300) -
 
     for tf in candidates:
         params = {"instrument_name": instrument, "timeframe": tf, "count": min(int(count), 300)}
-        for attempt in range(3):
+        for attempt in range(2):
             try:
-                res = requests.get(CRYPTO_COM_URL, params=params, timeout=15)
+                res = requests.get(CRYPTO_COM_URL, params=params, timeout=12)
                 res.raise_for_status()
                 batch = res.json().get("result", {}).get("data", [])
                 if batch:
@@ -239,11 +459,11 @@ def fetch_cryptocom_candles(instrument: str, timeframe: str, count: int = 300) -
                     )
                 break
             except Exception:
-                time.sleep(0.8 * (attempt + 1))
+                time.sleep(0.5 * (attempt + 1))
     return _empty_df()
 
 
-def _fetch_cryptocom_dual_bundle(symbols: list) -> Tuple[Dict[str, pd.DataFrame], Dict[str, Optional[dict]], str]:
+def _fetch_cryptocom_dual_fallback(symbols: list) -> Tuple[Dict[str, pd.DataFrame], Dict[str, Optional[dict]], str]:
     now_utc = pd.Timestamp.now(tz="UTC").tz_localize(None)
     for sym in symbols:
         raw_5m = fetch_cryptocom_candles(sym, "5m", count=300)
@@ -251,11 +471,8 @@ def _fetch_cryptocom_dual_bundle(symbols: list) -> Tuple[Dict[str, pd.DataFrame]
         if raw_5m.empty and raw_1m.empty:
             continue
 
-        df_5m, form_5m = _extract_closed_and_forming(raw_5m, 5, now_utc)
-        df_1m, form_1m = _extract_closed_and_forming(raw_1m, 1, now_utc)
-        if len(df_5m) < 30 and len(df_1m) < 30:
-            continue
-
+        df_5m, form_5m = _split_closed_and_forming(raw_5m, 5, now_utc)
+        df_1m, form_1m = _split_closed_and_forming(raw_1m, 1, now_utc)
         df_30m = fetch_cryptocom_candles(sym, "30m", count=150)
         if df_30m.empty:
             df_30m = _resample_closed(df_5m, "30min", 30, 5)
@@ -265,8 +482,9 @@ def _fetch_cryptocom_dual_bundle(symbols: list) -> Tuple[Dict[str, pd.DataFrame]
         df_4h = fetch_cryptocom_candles(sym, "4h", count=150)
         if df_4h.empty:
             df_1h = fetch_cryptocom_candles(sym, "1h", count=300)
-            df_1h = df_1h[df_1h["time"] + pd.Timedelta(minutes=60) <= now_utc].reset_index(drop=True)
-            df_4h = _resample_closed(df_1h, "4h", 240, 60)
+            if not df_1h.empty:
+                df_1h = df_1h[df_1h["time"] + pd.Timedelta(minutes=60) <= now_utc].reset_index(drop=True)
+                df_4h = _resample_closed(df_1h, "4h", 240, 60)
         else:
             df_4h = df_4h[df_4h["time"] + pd.Timedelta(minutes=240) <= now_utc].reset_index(drop=True)
 
@@ -274,9 +492,8 @@ def _fetch_cryptocom_dual_bundle(symbols: list) -> Tuple[Dict[str, pd.DataFrame]
             "5m": _attach_htf_emas_and_atr(df_5m, 5, df_30m, df_4h),
             "1m": _attach_htf_emas_and_atr(df_1m, 1, df_30m, df_4h),
         }
-        forming = {"5m": form_5m, "1m": form_1m}
         if (not dfs["5m"].empty) or (not dfs["1m"].empty):
-            return dfs, forming, f"Crypto.com:{sym}"
+            return dfs, {"5m": form_5m, "1m": form_1m}, f"Fallback:Crypto.com:{sym}"
     return {"5m": _empty_df(), "1m": _empty_df()}, {"5m": None, "1m": None}, "NONE"
 
 
@@ -289,12 +506,10 @@ def _fetch_twelvedata_series(symbol: str, interval: str, outputsize: int, api_ke
         "apikey": api_key,
     }
     try:
-        res = requests.get(TWELVE_DATA_URL, params=params, timeout=20)
+        res = requests.get(TWELVE_DATA_URL, params=params, timeout=18)
         res.raise_for_status()
-        payload = res.json()
-        values = payload.get("values", [])
+        values = res.json().get("values", [])
         if not values:
-            print(f"[WARN] Twelve Data empty ({symbol} {interval}): {payload.get('message', '')}")
             return _empty_df()
         df = pd.DataFrame(values)
         df["time"] = pd.to_datetime(df["datetime"], utc=True).dt.tz_localize(None)
@@ -308,8 +523,7 @@ def _fetch_twelvedata_series(symbol: str, interval: str, outputsize: int, api_ke
             .sort_values("time")
             .reset_index(drop=True)
         )
-    except Exception as e:
-        print(f"[WARN] Twelve Data error ({symbol} {interval}): {e}")
+    except Exception:
         return _empty_df()
 
 
@@ -319,19 +533,23 @@ def _fetch_twelvedata_dual_bundle(symbol: str, api_key: str) -> Tuple[Dict[str, 
     if raw_1m.empty:
         return {"5m": _empty_df(), "1m": _empty_df()}, {"5m": None, "1m": None}, "NONE"
 
-    df_1m, form_1m = _extract_closed_and_forming(raw_1m, 1, now_utc)
+    df_1m, form_1m = _split_closed_and_forming(raw_1m, 1, now_utc)
     df_5m = _resample_closed(df_1m, "5min", 5, 1)
     df_30m = _resample_closed(df_1m, "30min", 30, 1)
 
+    key = ("twelvedata", symbol, "4h")
     now_ep = time.time()
-    cached = _TD_4H_CACHE.get(symbol)
+    cached = _HTF_CACHE.get(key)
     if cached is not None and (now_ep - cached[0]) < 1800 and len(cached[1]) >= EMA_PERIOD:
         df_4h = cached[1]
     else:
         raw_4h = _fetch_twelvedata_series(symbol, "4h", 100, api_key)
-        df_4h = raw_4h[raw_4h["time"] + pd.Timedelta(minutes=240) <= now_utc].reset_index(drop=True) if not raw_4h.empty else _resample_closed(df_1m, "4h", 240, 1)
+        df_4h = (
+            raw_4h[raw_4h["time"] + pd.Timedelta(minutes=240) <= now_utc].reset_index(drop=True)
+            if not raw_4h.empty else _resample_closed(df_1m, "4h", 240, 1)
+        )
         if not df_4h.empty:
-            _TD_4H_CACHE[symbol] = (now_ep, df_4h)
+            _HTF_CACHE[key] = (now_ep, df_4h)
 
     form_5m = form_1m
     if not df_5m.empty:
@@ -350,9 +568,8 @@ def _fetch_twelvedata_dual_bundle(symbol: str, api_key: str) -> Tuple[Dict[str, 
         "5m": _attach_htf_emas_and_atr(df_5m, 5, df_30m, df_4h).tail(300).reset_index(drop=True),
         "1m": _attach_htf_emas_and_atr(df_1m, 1, df_30m, df_4h).tail(300).reset_index(drop=True),
     }
-    forming = {"5m": form_5m, "1m": form_1m}
     if (not dfs["5m"].empty) or (not dfs["1m"].empty):
-        return dfs, forming, f"TwelveData:{symbol}"
+        return dfs, {"5m": form_5m, "1m": form_1m}, f"Fallback:TwelveData:{symbol}"
     return {"5m": _empty_df(), "1m": _empty_df()}, {"5m": None, "1m": None}, "NONE"
 
 
@@ -362,7 +579,7 @@ def _fetch_yahoo_candles(symbol: str, interval: str, range_str: str) -> pd.DataF
             YAHOO_CHART_URL.format(symbol=symbol),
             params={"interval": interval, "range": range_str},
             headers={"User-Agent": "Mozilla/5.0"},
-            timeout=15,
+            timeout=12,
         )
         res.raise_for_status()
         chart = res.json().get("chart", {}).get("result", [])
@@ -389,12 +606,11 @@ def _fetch_yahoo_candles(symbol: str, interval: str, range_str: str) -> pd.DataF
             .sort_values("time")
             .reset_index(drop=True)
         )
-    except Exception as e:
-        print(f"[WARN] Yahoo fetch error ({symbol} {interval}): {e}")
+    except Exception:
         return _empty_df()
 
 
-def _fetch_yahoo_gold_dual_bundle(symbol: str) -> Tuple[Dict[str, pd.DataFrame], Dict[str, Optional[dict]], str]:
+def _fetch_yahoo_gold_dual_fallback(symbol: str) -> Tuple[Dict[str, pd.DataFrame], Dict[str, Optional[dict]], str]:
     now_utc = pd.Timestamp.now(tz="UTC").tz_localize(None)
     raw_1m = _fetch_yahoo_candles(symbol, "1m", "2d")
     raw_5m = _fetch_yahoo_candles(symbol, "5m", "5d")
@@ -402,8 +618,8 @@ def _fetch_yahoo_gold_dual_bundle(symbol: str) -> Tuple[Dict[str, pd.DataFrame],
     if (raw_5m.empty and raw_1m.empty) or df_1h.empty:
         return {"5m": _empty_df(), "1m": _empty_df()}, {"5m": None, "1m": None}, "NONE"
 
-    df_1m, form_1m = _extract_closed_and_forming(raw_1m, 1, now_utc)
-    df_5m, form_5m = _extract_closed_and_forming(raw_5m, 5, now_utc)
+    df_1m, form_1m = _split_closed_and_forming(raw_1m, 1, now_utc)
+    df_5m, form_5m = _split_closed_and_forming(raw_5m, 5, now_utc)
     df_1h = df_1h[df_1h["time"] + pd.Timedelta(minutes=60) <= now_utc].reset_index(drop=True)
     df_30m = _resample_closed(df_5m, "30min", 30, 5)
     df_4h = _resample_closed(df_1h, "4h", 240, 60)
@@ -412,33 +628,63 @@ def _fetch_yahoo_gold_dual_bundle(symbol: str) -> Tuple[Dict[str, pd.DataFrame],
         "5m": _attach_htf_emas_and_atr(df_5m, 5, df_30m, df_4h).tail(300).reset_index(drop=True),
         "1m": _attach_htf_emas_and_atr(df_1m, 1, df_30m, df_4h).tail(300).reset_index(drop=True),
     }
-    forming = {"5m": form_5m, "1m": form_1m}
     if (not dfs["5m"].empty) or (not dfs["1m"].empty):
-        return dfs, forming, f"Yahoo:{symbol}"
+        return dfs, {"5m": form_5m, "1m": form_1m}, f"Fallback:Yahoo:{symbol}"
     return {"5m": _empty_df(), "1m": _empty_df()}, {"5m": None, "1m": None}, "NONE"
 
 
 def fetch_dual_market_data_for_pair(pair_name: str, allow_twelvedata: bool = True) -> Tuple[Dict[str, pd.DataFrame], Dict[str, Optional[dict]], str]:
-    """Returns ({'5m': df_5m, '1m': df_1m}, {'5m': form_5m, '1m': form_1m}, feed_name)."""
+    """
+    BTC/USD : Coinbase BTC-USD -> TV COINBASE:BTCUSD -> Crypto.com BTC_USDT
+    XAU/USD : TV Spot (OANDA -> FOREXCOM -> TVC:GOLD) -> TwelveData -> Crypto.com PAXG -> Yahoo GC=F
+    """
     cfg = PAIRS_CONFIG[pair_name]
-    if cfg["source"] == "cryptocom":
-        return _fetch_cryptocom_dual_bundle(cfg["symbols"])
+    notes = []
 
-    td_key = os.getenv("TWELVE_DATA_API_KEY", "").strip()
-    if td_key:
-        if not allow_twelvedata:
-            return {"5m": _empty_df(), "1m": _empty_df()}, {"5m": None, "1m": None}, "THROTTLED"
-        dfs, forming, src = _fetch_twelvedata_dual_bundle(cfg["td_symbol"], td_key)
+    if cfg["source"] == "coinbase":
+        dfs, forming, src, note = _fetch_coinbase_dual_bundle(cfg["cb_product"])
         if src != "NONE":
+            _LAST_FEED_NOTE[pair_name] = "OK"
             return dfs, forming, src
+        notes.append(note)
 
-    dfs, forming, src = _fetch_cryptocom_dual_bundle(cfg["proxy_symbols"])
+    for tv_sym in cfg.get("tv_symbols", []):
+        dfs, forming, src, note = _fetch_tv_dual_bundle(tv_sym)
+        if src != "NONE":
+            _LAST_FEED_NOTE[pair_name] = "OK" if not notes else f"Primary skipped: {notes[0]}"
+            return dfs, forming, src
+        notes.append(note)
+
+    if not ENABLE_FALLBACK_FEED:
+        _LAST_FEED_NOTE[pair_name] = " | ".join(notes)[:120]
+        return {"5m": _empty_df(), "1m": _empty_df()}, {"5m": None, "1m": None}, "NONE"
+
+    if cfg["source"] == "gold_spot":
+        td_key = os.getenv("TWELVE_DATA_API_KEY", "").strip()
+        if td_key and allow_twelvedata:
+            dfs, forming, src = _fetch_twelvedata_dual_bundle(cfg["td_symbol"], td_key)
+            if src != "NONE":
+                _LAST_FEED_NOTE[pair_name] = (notes[0] if notes else "Primary unavailable")[:100]
+                return dfs, forming, src
+
+    dfs, forming, src = _fetch_cryptocom_dual_fallback(cfg["fallback_symbols"])
     if src != "NONE":
+        _LAST_FEED_NOTE[pair_name] = (notes[0] if notes else "Primary unavailable")[:100]
         return dfs, forming, src
 
-    return _fetch_yahoo_gold_dual_bundle(cfg["yahoo_symbol"])
+    if cfg.get("yahoo_symbol"):
+        dfs, forming, src = _fetch_yahoo_gold_dual_fallback(cfg["yahoo_symbol"])
+        if src != "NONE":
+            _LAST_FEED_NOTE[pair_name] = (notes[0] if notes else "Primary unavailable")[:100]
+            return dfs, forming, src
+
+    _LAST_FEED_NOTE[pair_name] = " | ".join(notes)[:120]
+    return {"5m": _empty_df(), "1m": _empty_df()}, {"5m": None, "1m": None}, "NONE"
 
 
+# ==========================================================
+# MULTI-CANDLE IMPULSE LEG & SIGNAL ENGINE
+# ==========================================================
 def update_multi_candle_leg(row, leg_state: dict, min_move_body: float) -> Optional[dict]:
     """
     Tracks a multi-candle body-to-body impulse leg (first open -> last same-color close).
@@ -488,7 +734,6 @@ def update_multi_candle_leg(row, leg_state: dict, min_move_body: float) -> Optio
                     "move_size": round(leg_sz, 2),
                     "used": False,
                 }
-            # Flip into new DOWN leg
             new_start = float(leg_state["ext_body"])
             leg_state.update({
                 "active_dir": -1,
@@ -520,7 +765,6 @@ def update_multi_candle_leg(row, leg_state: dict, min_move_body: float) -> Optio
                     "move_size": round(leg_sz, 2),
                     "used": False,
                 }
-            # Flip into new UP leg
             new_start = float(leg_state["ext_body"])
             leg_state.update({
                 "active_dir": 1,
