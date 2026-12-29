@@ -7,7 +7,7 @@
     "BTC/USD": {
       "last_feed": "Crypto.com:BTC_USDT",
       "is_connected": true,
-      "last_price": 48287.0,
+      "last_price": 48299.82,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
@@ -45,29 +45,19 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 11:45:00",
+          "last_checked_ts": "2026-12-29 11:50:00",
           "leg_state": {
-            "active_dir": 1,
-            "first_open": 48210.11,
-            "last_same_close": 48445.21,
-            "ext_body": 48445.21,
-            "start_ts": "2026-12-29 11:25:00",
-            "bars": 5
+            "active_dir": -1,
+            "first_open": 48445.21,
+            "last_same_close": 48305.0,
+            "ext_body": 48305.0,
+            "start_ts": "2026-12-29 11:50:00",
+            "bars": 1
           }
         },
         "1m": {
           "sl_pct": 0.0012,
           "active_zones": [
-            {
-              "created_ts": "2026-12-29 11:15:00",
-              "start_ts": "2026-12-29 11:00:00",
-              "bars": 16,
-              "type": "BULLISH",
-              "bottom": 48236.78,
-              "top": 48249.62,
-              "move_size": 116.73,
-              "used": false
-            },
             {
               "created_ts": "2026-12-29 11:40:00",
               "start_ts": "2026-12-29 11:22:00",
@@ -87,16 +77,26 @@
               "bottom": 48430.08,
               "move_size": 137.59,
               "used": false
+            },
+            {
+              "created_ts": "2026-12-29 11:56:00",
+              "start_ts": "2026-12-29 11:46:00",
+              "bars": 11,
+              "type": "BULLISH",
+              "bottom": 48290.16,
+              "top": 48306.5,
+              "move_size": 148.51,
+              "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 11:53:00",
+          "last_checked_ts": "2026-12-29 11:58:00",
           "leg_state": {
             "active_dir": -1,
-            "first_open": 48438.67,
-            "last_same_close": 48290.16,
-            "ext_body": 48290.16,
-            "start_ts": "2026-12-29 11:46:00",
-            "bars": 8
+            "first_open": 48318.08,
+            "last_same_close": 48275.7,
+            "ext_body": 48275.7,
+            "start_ts": "2026-12-29 11:57:00",
+            "bars": 2
           }
         }
       }
@@ -104,7 +104,7 @@
     "XAU/USD": {
       "last_feed": "Crypto.com:PAXG_USDT",
       "is_connected": true,
-      "last_price": 3571.68,
+      "last_price": 3570.0,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
@@ -142,13 +142,13 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 11:45:00",
+          "last_checked_ts": "2026-12-29 11:50:00",
           "leg_state": {
-            "active_dir": 1,
-            "first_open": 3570.37,
-            "last_same_close": 3575.06,
-            "ext_body": 3575.06,
-            "start_ts": "2026-12-29 11:45:00",
+            "active_dir": -1,
+            "first_open": 3575.06,
+            "last_same_close": 3571.56,
+            "ext_body": 3571.56,
+            "start_ts": "2026-12-29 11:50:00",
             "bars": 1
           }
         },
@@ -186,14 +186,14 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 11:53:00",
+          "last_checked_ts": "2026-12-29 11:58:00",
           "leg_state": {
             "active_dir": -1,
             "first_open": 3575.06,
             "last_same_close": 3573.82,
-            "ext_body": 3571.56,
+            "ext_body": 3570.0,
             "start_ts": "2026-12-29 11:49:00",
-            "bars": 5
+            "bars": 10
           }
         }
       }
