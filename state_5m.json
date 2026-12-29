@@ -9,7 +9,7 @@
     "BTC/USD": {
       "last_feed": "Coinbase:BTC-USD",
       "is_connected": true,
-      "last_price": 48319.22,
+      "last_price": 48316.61,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
@@ -97,8 +97,8 @@
             "first_open": 48250.92,
             "last_same_close": 48343.28,
             "ext_body": 48343.28,
-            "start_ts": "2026-12-29 12:45:00",
-            "bars": 11
+            "start_ts": "2026-12-29 12:46:00",
+            "bars": 10
           }
         }
       }
@@ -106,7 +106,7 @@
     "XAU/USD": {
       "last_feed": "TradingView:OANDA:XAUUSD",
       "is_connected": true,
-      "last_price": 3588.89,
+      "last_price": 3589.2,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
@@ -188,14 +188,14 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 12:55:00",
+          "last_checked_ts": "2026-12-29 12:58:00",
           "leg_state": {
             "active_dir": -1,
             "first_open": 3590.875,
-            "last_same_close": 3588.615,
-            "ext_body": 3588.56,
+            "last_same_close": 3587.75,
+            "ext_body": 3587.75,
             "start_ts": "2026-12-29 12:51:00",
-            "bars": 5
+            "bars": 8
           }
         }
       }
