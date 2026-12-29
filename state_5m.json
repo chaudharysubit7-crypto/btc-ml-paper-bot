@@ -7,7 +7,7 @@
     "BTC/USD": {
       "last_feed": "Crypto.com:BTC_USDT",
       "is_connected": true,
-      "last_price": 48328.23,
+      "last_price": 48336.34,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
@@ -45,14 +45,14 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 11:25:00",
+          "last_checked_ts": "2026-12-29 11:30:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 48210.11,
             "last_same_close": 48350.58,
-            "ext_body": 48350.58,
+            "ext_body": 48355.53,
             "start_ts": "2026-12-29 11:25:00",
-            "bars": 1
+            "bars": 2
           }
         },
         "1m": {
@@ -89,14 +89,14 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 11:33:00",
+          "last_checked_ts": "2026-12-29 11:38:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 48196.61,
             "last_same_close": 48350.58,
             "ext_body": 48355.53,
             "start_ts": "2026-12-29 11:22:00",
-            "bars": 12
+            "bars": 17
           }
         }
       }
@@ -142,14 +142,14 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 11:25:00",
+          "last_checked_ts": "2026-12-29 11:30:00",
           "leg_state": {
             "active_dir": -1,
             "first_open": 3580.21,
             "last_same_close": 3575.57,
             "ext_body": 3570.37,
             "start_ts": "2026-12-29 10:35:00",
-            "bars": 11
+            "bars": 12
           }
         },
         "1m": {
@@ -176,14 +176,14 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 11:33:00",
+          "last_checked_ts": "2026-12-29 11:38:00",
           "leg_state": {
             "active_dir": -1,
             "first_open": 3577.51,
             "last_same_close": 3575.57,
             "ext_body": 3570.37,
             "start_ts": "2026-12-29 10:33:00",
-            "bars": 61
+            "bars": 66
           }
         }
       }
