@@ -1,4 +1,4 @@
-name: Live Paper Bot (5m)
+name: Live Paper Bot (1-Min Scanner)
 
 on:
   schedule:
@@ -15,6 +15,7 @@ concurrency:
 jobs:
   run-bot:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
 
     steps:
       - name: Checkout Repository
@@ -33,12 +34,15 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run 2-Pair QFL Live Paper Bot (BTC/USD + XAU/USD)
+      - name: Run 1-Min Live Scanner (4 scans x 60s)
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
           BOT_STORAGE_DIR: "."
+          SCAN_INTERVAL_SEC: "60"
+          MAX_SCANS_PER_RUN: "4"
+          LIVE_MSG_MODE: "EDIT"
         run: python live_bot.py
 
       - name: Save State & Trade Logs
@@ -48,7 +52,7 @@ jobs:
           [ -f state_5m.json ] && git add -f state_5m.json
           [ -f trades_log_5m.csv ] && git add -f trades_log_5m.csv
           if ! git diff --staged --quiet; then
-            git commit -m "chore: update 5m bot state & trades [skip ci]"
+            git commit -m "chore: update bot state & trades [skip ci]"
             git checkout -- .
             BRANCH=$(git rev-parse --abbrev-ref HEAD)
             git pull --rebase --autostash -X theirs origin "$BRANCH"
