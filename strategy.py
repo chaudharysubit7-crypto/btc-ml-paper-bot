@@ -1,25 +1,25 @@
 import os
 import time
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
 import requests
 import pandas as pd
 
 # ==========================================================
-# SHARED ACCOUNT & STRATEGY PARAMETERS (BTC/USD + XAU/USD)
+# SHARED ACCOUNT & DUAL-TIMEFRAME STRATEGY PARAMETERS
 # ==========================================================
-TIMEFRAME = "5m"
-TF_MINUTES = 5
+ENTRY_TIMEFRAMES = ["5m", "1m"]
+TF_MINUTES_MAP = {"5m": 5, "1m": 1}
 
 START_CAPITAL = 200.0          # Shared starting paper capital ($)
 FIXED_RISK_USD = 5.0           # Fixed $5 risk per trade
 DAILY_LOSS_LIMIT = 20.0        # -$20 shared max daily loss (IST day)
-MAX_ACTIVE_ZONES = 3           # Last 3 unused single-use zones PER PAIR
+MAX_ACTIVE_ZONES = 3           # Last 3 unused single-use zones per (pair, tf)
 QFL_RATIO = 0.89               # Grey box: 0.89 to 1.00
 
 RR_TARGET = 2.0                # Fixed 1:2 RR ($10 profit target, no trailing)
-MAX_HOLD_BARS = 120            # 120 x 5m = 10 hours max hold timeout
-MAX_OPEN_PER_PAIR = 1          # Max 1 open trade per pair
-MAX_TOTAL_OPEN_TRADES = 2      # Max 2 open trades total (BTC + XAU)
+MAX_OPEN_PER_STREAM = 1        # Max 1 open trade per (pair + timeframe)
+MAX_OPEN_PER_PAIR = 2          # 5m + 1m dono ek saath chal sakte hain
+MAX_TOTAL_OPEN_TRADES = 4      # Total max open across all 4 streams
 EMA_PERIOD = 20                # 30m & 4H EMA20 trend filter
 
 PAIRS_CONFIG = {
@@ -27,29 +27,61 @@ PAIRS_CONFIG = {
         "code": "BTC",
         "source": "cryptocom",
         "symbols": ["BTC_USDT", "BTC_USD"],
-        "min_move_body": 150.0,   # $150+ 5m body impulse
-        "base_sl_pct": 0.0016,    # 0.16% base SL
-        "min_sl_pct": 0.0012,     # 0.12% min SL
-        "max_sl_pct": 0.0020,     # 0.20% max SL
-        "sl_step": 0.0002,        # +/-0.02% step
+        "tf_params": {
+            "5m": {
+                "min_move_body": 500.0,   # $500+ 5m impulse move
+                "base_sl_pct": 0.0016,    # 0.16% base SL
+                "min_sl_pct": 0.0012,     # 0.12% min SL
+                "max_sl_pct": 0.0020,     # 0.20% max SL
+                "sl_step": 0.0002,        # +/-0.02% step
+                "max_hold_bars": 120,     # 10 hours
+                "max_delay_min": 20,
+            },
+            "1m": {
+                "min_move_body": 100.0,   # $100+ 1m impulse move
+                "base_sl_pct": 0.0012,    # 0.12% base SL
+                "min_sl_pct": 0.0008,     # 0.08% min SL
+                "max_sl_pct": 0.0016,     # 0.16% max SL
+                "sl_step": 0.0001,        # +/-0.01% step
+                "max_hold_bars": 180,     # 3 hours
+                "max_delay_min": 5,
+            },
+        },
     },
     "XAU/USD": {
         "code": "XAU",
-        "source": "gold",         # TwelveData XAU/USD -> Crypto.com PAXG_USDT -> Yahoo GC=F
+        "source": "gold",                 # TwelveData XAU/USD -> Crypto.com PAXG_USDT -> Yahoo GC=F
         "td_symbol": "XAU/USD",
         "proxy_symbols": ["PAXG_USDT", "PAXG_USD"],
         "yahoo_symbol": "GC=F",
-        "min_move_body": 5.0,     # $5.00+ (50 pips) 5m Gold body impulse
-        "base_sl_pct": 0.0010,    # 0.10% base SL
-        "min_sl_pct": 0.0007,     # 0.07% min SL
-        "max_sl_pct": 0.0015,     # 0.15% max SL
-        "sl_step": 0.0001,        # +/-0.01% step
+        "tf_params": {
+            "5m": {
+                "min_move_body": 5.0,     # Gold 5m par $500 nahi banta; $5 (~50 pips) rakha hai
+                "base_sl_pct": 0.0010,    # 0.10% base SL
+                "min_sl_pct": 0.0007,     # 0.07% min SL
+                "max_sl_pct": 0.0015,     # 0.15% max SL
+                "sl_step": 0.0001,        # +/-0.01% step
+                "max_hold_bars": 120,     # 10 hours
+                "max_delay_min": 20,
+            },
+            "1m": {
+                "min_move_body": 2.0,     # Gold 1m par $2 (~20 pips)
+                "base_sl_pct": 0.0007,    # 0.07% base SL
+                "min_sl_pct": 0.0005,     # 0.05% min SL
+                "max_sl_pct": 0.0012,     # 0.12% max SL
+                "sl_step": 0.0001,        # +/-0.01% step
+                "max_hold_bars": 180,     # 3 hours
+                "max_delay_min": 5,
+            },
+        },
     },
 }
-
 CRYPTO_COM_URL = "https://api.crypto.com/exchange/v1/public/get-candlestick"
 TWELVE_DATA_URL = "https://api.twelvedata.com/time_series"
 YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
+
+# In-memory 30-min cache for Twelve Data 4H bars to stay safely within free quota
+_TD_4H_CACHE: Dict[str, Tuple[float, pd.DataFrame]] = {}
 
 
 def send_telegram(message: str) -> Optional[int]:
@@ -71,7 +103,7 @@ def send_telegram(message: str) -> Optional[int]:
 
 
 def upsert_live_status_message(message: str, message_id: Optional[int], mode: str = "EDIT") -> Optional[int]:
-    """Updates a single live Telegram dashboard message (mode='EDIT') or sends a new one (mode='NEW')."""
+    """Updates 1 live Telegram dashboard message (mode='EDIT') or sends a new one (mode='NEW')."""
     token = os.getenv("TELEGRAM_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
@@ -88,11 +120,8 @@ def upsert_live_status_message(message: str, message_id: Optional[int], mode: st
             json={"chat_id": chat_id, "message_id": int(message_id), "text": message},
             timeout=15,
         )
-        if resp.status_code == 200:
+        if resp.status_code == 200 or "message is not modified" in resp.text.lower():
             return int(message_id)
-        if "message is not modified" in resp.text.lower():
-            return int(message_id)
-        # Message deleted / too old -> send a fresh dashboard message
         new_id = send_telegram(message)
         return new_id if new_id is not None else message_id
     except Exception as e:
@@ -104,12 +133,12 @@ def _empty_df() -> pd.DataFrame:
     return pd.DataFrame(columns=["time", "open", "high", "low", "close", "volume"])
 
 
-def _extract_closed_and_forming(raw_5m: pd.DataFrame, now_utc: pd.Timestamp) -> Tuple[pd.DataFrame, Optional[dict]]:
-    if raw_5m.empty:
+def _extract_closed_and_forming(raw_df: pd.DataFrame, tf_min: int, now_utc: pd.Timestamp) -> Tuple[pd.DataFrame, Optional[dict]]:
+    if raw_df.empty:
         return _empty_df(), None
-    is_closed = raw_5m["time"] + pd.Timedelta(minutes=TF_MINUTES) <= now_utc
-    closed_df = raw_5m[is_closed].reset_index(drop=True)
-    open_df = raw_5m[~is_closed].reset_index(drop=True)
+    is_closed = raw_df["time"] + pd.Timedelta(minutes=tf_min) <= now_utc
+    closed_df = raw_df[is_closed].reset_index(drop=True)
+    open_df = raw_df[~is_closed].reset_index(drop=True)
     forming = None
     if not open_df.empty:
         last_open = open_df.iloc[-1]
@@ -137,12 +166,12 @@ def _resample_closed(src_df: pd.DataFrame, rule: str, target_min: int, src_min: 
     return res[res["time"] + pd.Timedelta(minutes=target_min) <= last_close].reset_index(drop=True)
 
 
-def _attach_htf_emas(df_5m: pd.DataFrame, df_30m: pd.DataFrame, df_4h: pd.DataFrame) -> pd.DataFrame:
-    if len(df_5m) < 30 or len(df_30m) < EMA_PERIOD or len(df_4h) < EMA_PERIOD:
+def _attach_htf_emas(df_entry: pd.DataFrame, entry_min: int, df_30m: pd.DataFrame, df_4h: pd.DataFrame) -> pd.DataFrame:
+    if len(df_entry) < 30 or len(df_30m) < EMA_PERIOD or len(df_4h) < EMA_PERIOD:
         return _empty_df()
 
-    base = df_5m.sort_values("time").reset_index(drop=True).copy()
-    base["bar_close_ts"] = base["time"] + pd.Timedelta(minutes=TF_MINUTES)
+    base = df_entry.sort_values("time").reset_index(drop=True).copy()
+    base["bar_close_ts"] = base["time"] + pd.Timedelta(minutes=entry_min)
 
     h30 = df_30m.sort_values("time").copy()
     h30["ema_30m"] = h30["close"].ewm(span=EMA_PERIOD, adjust=False).mean()
@@ -171,6 +200,8 @@ def fetch_cryptocom_candles(instrument: str, timeframe: str, count: int = 300) -
         candidates = ["4h", "4H"]
     elif timeframe.lower() == "30m":
         candidates = ["30m", "30M"]
+    elif timeframe.lower() == "1m":
+        candidates = ["1m", "1M"]
 
     for tf in candidates:
         params = {"instrument_name": instrument, "timeframe": tf, "count": min(int(count), 300)}
@@ -197,19 +228,22 @@ def fetch_cryptocom_candles(instrument: str, timeframe: str, count: int = 300) -
     return _empty_df()
 
 
-def _fetch_cryptocom_bundle(symbols: list) -> Tuple[pd.DataFrame, Optional[dict], str]:
+def _fetch_cryptocom_dual_bundle(symbols: list) -> Tuple[Dict[str, pd.DataFrame], Dict[str, Optional[dict]], str]:
     now_utc = pd.Timestamp.now(tz="UTC").tz_localize(None)
     for sym in symbols:
-        raw_5m = fetch_cryptocom_candles(sym, TIMEFRAME, count=300)
-        if raw_5m.empty:
+        raw_5m = fetch_cryptocom_candles(sym, "5m", count=300)
+        raw_1m = fetch_cryptocom_candles(sym, "1m", count=300)
+        if raw_5m.empty and raw_1m.empty:
             continue
-        df_5m, forming = _extract_closed_and_forming(raw_5m, now_utc)
-        if len(df_5m) < 30:
+
+        df_5m, form_5m = _extract_closed_and_forming(raw_5m, 5, now_utc)
+        df_1m, form_1m = _extract_closed_and_forming(raw_1m, 1, now_utc)
+        if len(df_5m) < 30 and len(df_1m) < 30:
             continue
 
         df_30m = fetch_cryptocom_candles(sym, "30m", count=150)
         if df_30m.empty:
-            df_30m = _resample_closed(df_5m, "30min", 30, TF_MINUTES)
+            df_30m = _resample_closed(df_5m, "30min", 30, 5)
         else:
             df_30m = df_30m[df_30m["time"] + pd.Timedelta(minutes=30) <= now_utc].reset_index(drop=True)
 
@@ -221,18 +255,21 @@ def _fetch_cryptocom_bundle(symbols: list) -> Tuple[pd.DataFrame, Optional[dict]
         else:
             df_4h = df_4h[df_4h["time"] + pd.Timedelta(minutes=240) <= now_utc].reset_index(drop=True)
 
-        merged = _attach_htf_emas(df_5m, df_30m, df_4h)
-        if not merged.empty:
-            return merged, forming, f"Crypto.com:{sym}"
-    return _empty_df(), None, "NONE"
+        dfs = {
+            "5m": _attach_htf_emas(df_5m, 5, df_30m, df_4h),
+            "1m": _attach_htf_emas(df_1m, 1, df_30m, df_4h),
+        }
+        forming = {"5m": form_5m, "1m": form_1m}
+        if (not dfs["5m"].empty) or (not dfs["1m"].empty):
+            return dfs, forming, f"Crypto.com:{sym}"
+    return {"5m": _empty_df(), "1m": _empty_df()}, {"5m": None, "1m": None}, "NONE"
 
 
-def _fetch_twelvedata_bundle(symbol: str, api_key: str) -> Tuple[pd.DataFrame, Optional[dict], str]:
-    now_utc = pd.Timestamp.now(tz="UTC").tz_localize(None)
+def _fetch_twelvedata_series(symbol: str, interval: str, outputsize: int, api_key: str) -> pd.DataFrame:
     params = {
         "symbol": symbol,
-        "interval": "5min",
-        "outputsize": 2500,
+        "interval": interval,
+        "outputsize": outputsize,
         "timezone": "UTC",
         "apikey": api_key,
     }
@@ -242,33 +279,68 @@ def _fetch_twelvedata_bundle(symbol: str, api_key: str) -> Tuple[pd.DataFrame, O
         payload = res.json()
         values = payload.get("values", [])
         if not values:
-            print(f"[WARN] Twelve Data empty for {symbol}: {payload.get('message', '')}")
-            return _empty_df(), None, "NONE"
-
-        raw_5m = pd.DataFrame(values)
-        raw_5m["time"] = pd.to_datetime(raw_5m["datetime"], utc=True).dt.tz_localize(None)
+            print(f"[WARN] Twelve Data empty ({symbol} {interval}): {payload.get('message', '')}")
+            return _empty_df()
+        df = pd.DataFrame(values)
+        df["time"] = pd.to_datetime(df["datetime"], utc=True).dt.tz_localize(None)
         for col in ("open", "high", "low", "close"):
-            raw_5m[col] = pd.to_numeric(raw_5m[col], errors="coerce").astype(float)
-        raw_5m["volume"] = pd.to_numeric(raw_5m.get("volume", 0.0), errors="coerce").fillna(0.0).astype(float)
-        raw_5m = (
-            raw_5m[["time", "open", "high", "low", "close", "volume"]]
+            df[col] = pd.to_numeric(df[col], errors="coerce").astype(float)
+        df["volume"] = pd.to_numeric(df.get("volume", 0.0), errors="coerce").fillna(0.0).astype(float)
+        return (
+            df[["time", "open", "high", "low", "close", "volume"]]
             .dropna()
             .drop_duplicates(subset=["time"])
             .sort_values("time")
             .reset_index(drop=True)
         )
-        df_5m, forming = _extract_closed_and_forming(raw_5m, now_utc)
-        if len(df_5m) < 30:
-            return _empty_df(), None, "NONE"
-
-        df_30m = _resample_closed(df_5m, "30min", 30, TF_MINUTES)
-        df_4h = _resample_closed(df_5m, "4h", 240, TF_MINUTES)
-        merged = _attach_htf_emas(df_5m, df_30m, df_4h)
-        if not merged.empty:
-            return merged.tail(300).reset_index(drop=True), forming, f"TwelveData:{symbol}"
     except Exception as e:
-        print(f"[WARN] Twelve Data error ({symbol}): {e}")
-    return _empty_df(), None, "NONE"
+        print(f"[WARN] Twelve Data error ({symbol} {interval}): {e}")
+        return _empty_df()
+
+
+def _fetch_twelvedata_dual_bundle(symbol: str, api_key: str) -> Tuple[Dict[str, pd.DataFrame], Dict[str, Optional[dict]], str]:
+    """Fetches 1min series (resampled to 5m & 30m) + 30-min cached 4H series for zero-lookahead EMA20."""
+    now_utc = pd.Timestamp.now(tz="UTC").tz_localize(None)
+    raw_1m = _fetch_twelvedata_series(symbol, "1min", 5000, api_key)
+    if raw_1m.empty:
+        return {"5m": _empty_df(), "1m": _empty_df()}, {"5m": None, "1m": None}, "NONE"
+
+    df_1m, form_1m = _extract_closed_and_forming(raw_1m, 1, now_utc)
+    df_5m = _resample_closed(df_1m, "5min", 5, 1)
+    df_30m = _resample_closed(df_1m, "30min", 30, 1)
+
+    now_ep = time.time()
+    cached = _TD_4H_CACHE.get(symbol)
+    if cached is not None and (now_ep - cached[0]) < 1800 and len(cached[1]) >= EMA_PERIOD:
+        df_4h = cached[1]
+    else:
+        raw_4h = _fetch_twelvedata_series(symbol, "4h", 100, api_key)
+        df_4h = raw_4h[raw_4h["time"] + pd.Timedelta(minutes=240) <= now_utc].reset_index(drop=True) if not raw_4h.empty else _resample_closed(df_1m, "4h", 240, 1)
+        if not df_4h.empty:
+            _TD_4H_CACHE[symbol] = (now_ep, df_4h)
+
+    # Forming 5m bar built from latest 1m bars after last closed 5m candle
+    form_5m = form_1m
+    if not df_5m.empty:
+        cur_5m_start = df_5m["time"].max() + pd.Timedelta(minutes=5)
+        open_1m = raw_1m[raw_1m["time"] >= cur_5m_start]
+        if not open_1m.empty:
+            form_5m = {
+                "time": cur_5m_start,
+                "open": float(open_1m.iloc[0]["open"]),
+                "high": float(open_1m["high"].max()),
+                "low": float(open_1m["low"].min()),
+                "close": float(open_1m.iloc[-1]["close"]),
+            }
+
+    dfs = {
+        "5m": _attach_htf_emas(df_5m, 5, df_30m, df_4h).tail(300).reset_index(drop=True),
+        "1m": _attach_htf_emas(df_1m, 1, df_30m, df_4h).tail(300).reset_index(drop=True),
+    }
+    forming = {"5m": form_5m, "1m": form_1m}
+    if (not dfs["5m"].empty) or (not dfs["1m"].empty):
+        return dfs, forming, f"TwelveData:{symbol}"
+    return {"5m": _empty_df(), "1m": _empty_df()}, {"5m": None, "1m": None}, "NONE"
 
 
 def _fetch_yahoo_candles(symbol: str, interval: str, range_str: str) -> pd.DataFrame:
@@ -309,41 +381,49 @@ def _fetch_yahoo_candles(symbol: str, interval: str, range_str: str) -> pd.DataF
         return _empty_df()
 
 
-def _fetch_yahoo_gold_bundle(symbol: str) -> Tuple[pd.DataFrame, Optional[dict], str]:
+def _fetch_yahoo_gold_dual_bundle(symbol: str) -> Tuple[Dict[str, pd.DataFrame], Dict[str, Optional[dict]], str]:
     now_utc = pd.Timestamp.now(tz="UTC").tz_localize(None)
+    raw_1m = _fetch_yahoo_candles(symbol, "1m", "2d")
     raw_5m = _fetch_yahoo_candles(symbol, "5m", "5d")
     df_1h = _fetch_yahoo_candles(symbol, "60m", "1mo")
-    if raw_5m.empty or df_1h.empty:
-        return _empty_df(), None, "NONE"
-    df_5m, forming = _extract_closed_and_forming(raw_5m, now_utc)
+    if (raw_5m.empty and raw_1m.empty) or df_1h.empty:
+        return {"5m": _empty_df(), "1m": _empty_df()}, {"5m": None, "1m": None}, "NONE"
+
+    df_1m, form_1m = _extract_closed_and_forming(raw_1m, 1, now_utc)
+    df_5m, form_5m = _extract_closed_and_forming(raw_5m, 5, now_utc)
     df_1h = df_1h[df_1h["time"] + pd.Timedelta(minutes=60) <= now_utc].reset_index(drop=True)
-    df_30m = _resample_closed(df_5m, "30min", 30, TF_MINUTES)
+    df_30m = _resample_closed(df_5m, "30min", 30, 5)
     df_4h = _resample_closed(df_1h, "4h", 240, 60)
-    merged = _attach_htf_emas(df_5m, df_30m, df_4h)
-    if not merged.empty:
-        return merged.tail(300).reset_index(drop=True), forming, f"Yahoo:{symbol}"
-    return _empty_df(), None, "NONE"
+
+    dfs = {
+        "5m": _attach_htf_emas(df_5m, 5, df_30m, df_4h).tail(300).reset_index(drop=True),
+        "1m": _attach_htf_emas(df_1m, 1, df_30m, df_4h).tail(300).reset_index(drop=True),
+    }
+    forming = {"5m": form_5m, "1m": form_1m}
+    if (not dfs["5m"].empty) or (not dfs["1m"].empty):
+        return dfs, forming, f"Yahoo:{symbol}"
+    return {"5m": _empty_df(), "1m": _empty_df()}, {"5m": None, "1m": None}, "NONE"
 
 
-def fetch_market_data_for_pair(pair_name: str, allow_twelvedata: bool = True) -> Tuple[pd.DataFrame, Optional[dict], str]:
+def fetch_dual_market_data_for_pair(pair_name: str, allow_twelvedata: bool = True) -> Tuple[Dict[str, pd.DataFrame], Dict[str, Optional[dict]], str]:
+    """Returns ({'5m': df_5m, '1m': df_1m}, {'5m': form_5m, '1m': form_1m}, feed_name)."""
     cfg = PAIRS_CONFIG[pair_name]
     if cfg["source"] == "cryptocom":
-        return _fetch_cryptocom_bundle(cfg["symbols"])
+        return _fetch_cryptocom_dual_bundle(cfg["symbols"])
 
-    # Gold (XAU/USD): 1. TwelveData Spot (if key set) -> 2. Crypto.com PAXG -> 3. Yahoo GC=F
     td_key = os.getenv("TWELVE_DATA_API_KEY", "").strip()
     if td_key:
         if not allow_twelvedata:
-            return _empty_df(), None, "THROTTLED"
-        df, forming, src = _fetch_twelvedata_bundle(cfg["td_symbol"], td_key)
-        if not df.empty:
-            return df, forming, src
+            return {"5m": _empty_df(), "1m": _empty_df()}, {"5m": None, "1m": None}, "THROTTLED"
+        dfs, forming, src = _fetch_twelvedata_dual_bundle(cfg["td_symbol"], td_key)
+        if src != "NONE":
+            return dfs, forming, src
 
-    df, forming, src = _fetch_cryptocom_bundle(cfg["proxy_symbols"])
-    if not df.empty:
-        return df, forming, src
+    dfs, forming, src = _fetch_cryptocom_dual_bundle(cfg["proxy_symbols"])
+    if src != "NONE":
+        return dfs, forming, src
 
-    return _fetch_yahoo_gold_bundle(cfg["yahoo_symbol"])
+    return _fetch_yahoo_gold_dual_bundle(cfg["yahoo_symbol"])
 
 
 def detect_impulse_zone(row, min_move_body: float) -> Optional[dict]:
