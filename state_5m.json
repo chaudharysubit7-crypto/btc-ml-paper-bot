@@ -1,0 +1,47 @@
+{
+  "capital": 200.0,
+  "daily_pnl": {},
+  "last_report_date": "2026-12-29",
+  "capital_alert_sent": false,
+  "pairs": {
+    "BTC/USD": {
+      "sl_pct": 0.0016,
+      "active_zones": [
+        {
+          "created_ts": "2026-12-29 01:10:00",
+          "type": "BEARISH",
+          "top": 49135.95,
+          "bottom": 49110.33,
+          "move_size": 232.93,
+          "used": false
+        },
+        {
+          "created_ts": "2026-12-29 02:05:00",
+          "type": "BULLISH",
+          "top": 48744.85,
+          "bottom": 48726.57,
+          "move_size": 166.15,
+          "used": false
+        },
+        {
+          "created_ts": "2026-12-29 02:25:00",
+          "type": "BEARISH",
+          "top": 49028.65,
+          "bottom": 49003.72,
+          "move_size": 226.66,
+          "used": false
+        }
+      ],
+      "last_checked_ts": "2026-12-29 07:00:00",
+      "last_feed": "Crypto.com:BTC_USDT",
+      "is_connected": true
+    },
+    "XAU/USD": {
+      "sl_pct": 0.001,
+      "active_zones": [],
+      "last_checked_ts": "2026-12-29 07:00:00",
+      "last_feed": "Crypto.com:PAXG_USDT",
+      "is_connected": true
+    }
+  }
+}
