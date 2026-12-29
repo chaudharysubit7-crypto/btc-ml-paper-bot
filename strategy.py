@@ -52,26 +52,75 @@ TWELVE_DATA_URL = "https://api.twelvedata.com/time_series"
 YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
 
 
-def send_telegram(message: str) -> bool:
+def send_telegram(message: str) -> Optional[int]:
     token = os.getenv("TELEGRAM_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
         print("[WARN] TELEGRAM_TOKEN / TELEGRAM_CHAT_ID missing; alert skipped.")
-        return False
+        return None
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     try:
         resp = requests.post(url, json={"chat_id": chat_id, "text": message}, timeout=15)
         if resp.status_code != 200:
             print(f"[WARN] Telegram HTTP {resp.status_code}: {resp.text[:200]}")
-            return False
-        return True
+            return None
+        return resp.json().get("result", {}).get("message_id")
     except Exception as e:
         print(f"[WARN] Telegram send failed: {e}")
-        return False
+        return None
+
+
+def upsert_live_status_message(message: str, message_id: Optional[int], mode: str = "EDIT") -> Optional[int]:
+    """Updates a single live Telegram dashboard message (mode='EDIT') or sends a new one (mode='NEW')."""
+    token = os.getenv("TELEGRAM_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat_id:
+        return message_id
+
+    if mode != "EDIT" or not message_id:
+        new_id = send_telegram(message)
+        return new_id if new_id is not None else message_id
+
+    url = f"https://api.telegram.org/bot{token}/editMessageText"
+    try:
+        resp = requests.post(
+            url,
+            json={"chat_id": chat_id, "message_id": int(message_id), "text": message},
+            timeout=15,
+        )
+        if resp.status_code == 200:
+            return int(message_id)
+        if "message is not modified" in resp.text.lower():
+            return int(message_id)
+        # Message deleted / too old -> send a fresh dashboard message
+        new_id = send_telegram(message)
+        return new_id if new_id is not None else message_id
+    except Exception as e:
+        print(f"[WARN] Telegram edit failed: {e}")
+        return message_id
 
 
 def _empty_df() -> pd.DataFrame:
     return pd.DataFrame(columns=["time", "open", "high", "low", "close", "volume"])
+
+
+def _extract_closed_and_forming(raw_5m: pd.DataFrame, now_utc: pd.Timestamp) -> Tuple[pd.DataFrame, Optional[dict]]:
+    if raw_5m.empty:
+        return _empty_df(), None
+    is_closed = raw_5m["time"] + pd.Timedelta(minutes=TF_MINUTES) <= now_utc
+    closed_df = raw_5m[is_closed].reset_index(drop=True)
+    open_df = raw_5m[~is_closed].reset_index(drop=True)
+    forming = None
+    if not open_df.empty:
+        last_open = open_df.iloc[-1]
+        forming = {
+            "time": last_open["time"],
+            "open": float(last_open["open"]),
+            "high": float(last_open["high"]),
+            "low": float(last_open["low"]),
+            "close": float(last_open["close"]),
+        }
+    return closed_df, forming
 
 
 def _resample_closed(src_df: pd.DataFrame, rule: str, target_min: int, src_min: int) -> pd.DataFrame:
@@ -148,13 +197,13 @@ def fetch_cryptocom_candles(instrument: str, timeframe: str, count: int = 300) -
     return _empty_df()
 
 
-def _fetch_cryptocom_bundle(symbols: list) -> Tuple[pd.DataFrame, str]:
+def _fetch_cryptocom_bundle(symbols: list) -> Tuple[pd.DataFrame, Optional[dict], str]:
     now_utc = pd.Timestamp.now(tz="UTC").tz_localize(None)
     for sym in symbols:
-        df_5m = fetch_cryptocom_candles(sym, TIMEFRAME, count=300)
-        if df_5m.empty:
+        raw_5m = fetch_cryptocom_candles(sym, TIMEFRAME, count=300)
+        if raw_5m.empty:
             continue
-        df_5m = df_5m[df_5m["time"] + pd.Timedelta(minutes=TF_MINUTES) <= now_utc].reset_index(drop=True)
+        df_5m, forming = _extract_closed_and_forming(raw_5m, now_utc)
         if len(df_5m) < 30:
             continue
 
@@ -174,11 +223,11 @@ def _fetch_cryptocom_bundle(symbols: list) -> Tuple[pd.DataFrame, str]:
 
         merged = _attach_htf_emas(df_5m, df_30m, df_4h)
         if not merged.empty:
-            return merged, f"Crypto.com:{sym}"
-    return _empty_df(), "NONE"
+            return merged, forming, f"Crypto.com:{sym}"
+    return _empty_df(), None, "NONE"
 
 
-def _fetch_twelvedata_bundle(symbol: str, api_key: str) -> Tuple[pd.DataFrame, str]:
+def _fetch_twelvedata_bundle(symbol: str, api_key: str) -> Tuple[pd.DataFrame, Optional[dict], str]:
     now_utc = pd.Timestamp.now(tz="UTC").tz_localize(None)
     params = {
         "symbol": symbol,
@@ -194,32 +243,32 @@ def _fetch_twelvedata_bundle(symbol: str, api_key: str) -> Tuple[pd.DataFrame, s
         values = payload.get("values", [])
         if not values:
             print(f"[WARN] Twelve Data empty for {symbol}: {payload.get('message', '')}")
-            return _empty_df(), "NONE"
+            return _empty_df(), None, "NONE"
 
-        df_5m = pd.DataFrame(values)
-        df_5m["time"] = pd.to_datetime(df_5m["datetime"], utc=True).dt.tz_localize(None)
+        raw_5m = pd.DataFrame(values)
+        raw_5m["time"] = pd.to_datetime(raw_5m["datetime"], utc=True).dt.tz_localize(None)
         for col in ("open", "high", "low", "close"):
-            df_5m[col] = pd.to_numeric(df_5m[col], errors="coerce").astype(float)
-        df_5m["volume"] = pd.to_numeric(df_5m.get("volume", 0.0), errors="coerce").fillna(0.0).astype(float)
-        df_5m = (
-            df_5m[["time", "open", "high", "low", "close", "volume"]]
+            raw_5m[col] = pd.to_numeric(raw_5m[col], errors="coerce").astype(float)
+        raw_5m["volume"] = pd.to_numeric(raw_5m.get("volume", 0.0), errors="coerce").fillna(0.0).astype(float)
+        raw_5m = (
+            raw_5m[["time", "open", "high", "low", "close", "volume"]]
             .dropna()
             .drop_duplicates(subset=["time"])
             .sort_values("time")
             .reset_index(drop=True)
         )
-        df_5m = df_5m[df_5m["time"] + pd.Timedelta(minutes=TF_MINUTES) <= now_utc].reset_index(drop=True)
+        df_5m, forming = _extract_closed_and_forming(raw_5m, now_utc)
         if len(df_5m) < 30:
-            return _empty_df(), "NONE"
+            return _empty_df(), None, "NONE"
 
         df_30m = _resample_closed(df_5m, "30min", 30, TF_MINUTES)
         df_4h = _resample_closed(df_5m, "4h", 240, TF_MINUTES)
         merged = _attach_htf_emas(df_5m, df_30m, df_4h)
         if not merged.empty:
-            return merged.tail(300).reset_index(drop=True), f"TwelveData:{symbol}"
+            return merged.tail(300).reset_index(drop=True), forming, f"TwelveData:{symbol}"
     except Exception as e:
         print(f"[WARN] Twelve Data error ({symbol}): {e}")
-    return _empty_df(), "NONE"
+    return _empty_df(), None, "NONE"
 
 
 def _fetch_yahoo_candles(symbol: str, interval: str, range_str: str) -> pd.DataFrame:
@@ -260,37 +309,39 @@ def _fetch_yahoo_candles(symbol: str, interval: str, range_str: str) -> pd.DataF
         return _empty_df()
 
 
-def _fetch_yahoo_gold_bundle(symbol: str) -> Tuple[pd.DataFrame, str]:
+def _fetch_yahoo_gold_bundle(symbol: str) -> Tuple[pd.DataFrame, Optional[dict], str]:
     now_utc = pd.Timestamp.now(tz="UTC").tz_localize(None)
-    df_5m = _fetch_yahoo_candles(symbol, "5m", "5d")
+    raw_5m = _fetch_yahoo_candles(symbol, "5m", "5d")
     df_1h = _fetch_yahoo_candles(symbol, "60m", "1mo")
-    if df_5m.empty or df_1h.empty:
-        return _empty_df(), "NONE"
-    df_5m = df_5m[df_5m["time"] + pd.Timedelta(minutes=TF_MINUTES) <= now_utc].reset_index(drop=True)
+    if raw_5m.empty or df_1h.empty:
+        return _empty_df(), None, "NONE"
+    df_5m, forming = _extract_closed_and_forming(raw_5m, now_utc)
     df_1h = df_1h[df_1h["time"] + pd.Timedelta(minutes=60) <= now_utc].reset_index(drop=True)
     df_30m = _resample_closed(df_5m, "30min", 30, TF_MINUTES)
     df_4h = _resample_closed(df_1h, "4h", 240, 60)
     merged = _attach_htf_emas(df_5m, df_30m, df_4h)
     if not merged.empty:
-        return merged.tail(300).reset_index(drop=True), f"Yahoo:{symbol}"
-    return _empty_df(), "NONE"
+        return merged.tail(300).reset_index(drop=True), forming, f"Yahoo:{symbol}"
+    return _empty_df(), None, "NONE"
 
 
-def fetch_market_data_for_pair(pair_name: str) -> Tuple[pd.DataFrame, str]:
+def fetch_market_data_for_pair(pair_name: str, allow_twelvedata: bool = True) -> Tuple[pd.DataFrame, Optional[dict], str]:
     cfg = PAIRS_CONFIG[pair_name]
     if cfg["source"] == "cryptocom":
         return _fetch_cryptocom_bundle(cfg["symbols"])
 
-    # Gold (XAU/USD): 1. TwelveData Spot -> 2. Crypto.com PAXG -> 3. Yahoo GC=F
+    # Gold (XAU/USD): 1. TwelveData Spot (if key set) -> 2. Crypto.com PAXG -> 3. Yahoo GC=F
     td_key = os.getenv("TWELVE_DATA_API_KEY", "").strip()
     if td_key:
-        df, src = _fetch_twelvedata_bundle(cfg["td_symbol"], td_key)
+        if not allow_twelvedata:
+            return _empty_df(), None, "THROTTLED"
+        df, forming, src = _fetch_twelvedata_bundle(cfg["td_symbol"], td_key)
         if not df.empty:
-            return df, src
+            return df, forming, src
 
-    df, src = _fetch_cryptocom_bundle(cfg["proxy_symbols"])
+    df, forming, src = _fetch_cryptocom_bundle(cfg["proxy_symbols"])
     if not df.empty:
-        return df, src
+        return df, forming, src
 
     return _fetch_yahoo_gold_bundle(cfg["yahoo_symbol"])
 
