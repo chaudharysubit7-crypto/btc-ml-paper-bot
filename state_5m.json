@@ -7,7 +7,7 @@
     "BTC/USD": {
       "last_feed": "Crypto.com:BTC_USDT",
       "is_connected": true,
-      "last_price": 48379.99,
+      "last_price": 48358.5,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
@@ -45,29 +45,19 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 11:35:00",
+          "last_checked_ts": "2026-12-29 11:40:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 48210.11,
-            "last_same_close": 48350.58,
-            "ext_body": 48355.53,
+            "last_same_close": 48445.21,
+            "ext_body": 48445.21,
             "start_ts": "2026-12-29 11:25:00",
-            "bars": 3
+            "bars": 4
           }
         },
         "1m": {
           "sl_pct": 0.0012,
           "active_zones": [
-            {
-              "created_ts": "2026-12-29 10:52:00",
-              "start_ts": "2026-12-29 10:47:00",
-              "bars": 6,
-              "type": "BULLISH",
-              "bottom": 48267.09,
-              "top": 48278.91,
-              "move_size": 107.43,
-              "used": false
-            },
             {
               "created_ts": "2026-12-29 11:15:00",
               "start_ts": "2026-12-29 11:00:00",
@@ -87,16 +77,26 @@
               "bottom": 48333.64,
               "move_size": 153.97,
               "used": false
+            },
+            {
+              "created_ts": "2026-12-29 11:44:00",
+              "start_ts": "2026-12-29 11:43:00",
+              "bars": 2,
+              "type": "BEARISH",
+              "top": 48445.21,
+              "bottom": 48430.08,
+              "move_size": 137.59,
+              "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 11:43:00",
+          "last_checked_ts": "2026-12-29 11:48:00",
           "leg_state": {
-            "active_dir": 1,
-            "first_open": 48307.62,
-            "last_same_close": 48351.72,
-            "ext_body": 48351.72,
-            "start_ts": "2026-12-29 11:43:00",
-            "bars": 1
+            "active_dir": -1,
+            "first_open": 48438.67,
+            "last_same_close": 48338.95,
+            "ext_body": 48338.95,
+            "start_ts": "2026-12-29 11:46:00",
+            "bars": 3
           }
         }
       }
@@ -104,7 +104,7 @@
     "XAU/USD": {
       "last_feed": "Crypto.com:PAXG_USDT",
       "is_connected": true,
-      "last_price": 3570.37,
+      "last_price": 3573.83,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
@@ -142,14 +142,14 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 11:35:00",
+          "last_checked_ts": "2026-12-29 11:40:00",
           "leg_state": {
             "active_dir": -1,
             "first_open": 3580.21,
             "last_same_close": 3575.57,
             "ext_body": 3570.37,
             "start_ts": "2026-12-29 10:35:00",
-            "bars": 13
+            "bars": 14
           }
         },
         "1m": {
@@ -174,16 +174,26 @@
               "top": 3578.3,
               "move_size": 24.78,
               "used": false
+            },
+            {
+              "created_ts": "2026-12-29 11:46:00",
+              "start_ts": "2026-12-29 10:33:00",
+              "bars": 74,
+              "type": "BULLISH",
+              "bottom": 3574.75,
+              "top": 3575.05,
+              "move_size": 2.76,
+              "used": false
             }
           ],
-          "last_checked_ts": "2026-12-29 11:43:00",
+          "last_checked_ts": "2026-12-29 11:48:00",
           "leg_state": {
-            "active_dir": -1,
-            "first_open": 3577.51,
-            "last_same_close": 3575.57,
-            "ext_body": 3570.37,
-            "start_ts": "2026-12-29 10:33:00",
-            "bars": 71
+            "active_dir": 1,
+            "first_open": 3570.37,
+            "last_same_close": 3575.06,
+            "ext_body": 3575.06,
+            "start_ts": "2026-12-29 11:46:00",
+            "bars": 3
           }
         }
       }
