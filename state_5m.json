@@ -10,7 +10,7 @@
     "BTC/USD": {
       "last_feed": "Coinbase:BTC-USD",
       "is_connected": true,
-      "last_price": 48018.3,
+      "last_price": 47860.15,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
@@ -48,39 +48,19 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-30 03:45:00",
+          "last_checked_ts": "2026-12-30 03:50:00",
           "leg_state": {
-            "active_dir": -1,
-            "first_open": 48278.42,
-            "last_same_close": 48028.7,
-            "ext_body": 48028.7,
-            "start_ts": "2026-12-30 03:30:00",
-            "bars": 4
+            "active_dir": 1,
+            "first_open": 47861.34,
+            "last_same_close": 48028.69,
+            "ext_body": 48028.69,
+            "start_ts": "2026-12-30 03:50:00",
+            "bars": 1
           }
         },
         "1m": {
           "sl_pct": 0.0011,
           "active_zones": [
-            {
-              "created_ts": "2026-12-30 02:51:00",
-              "start_ts": "2026-12-30 02:46:00",
-              "bars": 6,
-              "type": "BULLISH",
-              "bottom": 47925.41,
-              "top": 47947.01,
-              "move_size": 196.39,
-              "used": false
-            },
-            {
-              "created_ts": "2026-12-30 03:19:00",
-              "start_ts": "2026-12-30 02:51:00",
-              "bars": 29,
-              "type": "BEARISH",
-              "top": 48290.48,
-              "bottom": 48250.32,
-              "move_size": 365.07,
-              "used": false
-            },
             {
               "created_ts": "2026-12-30 03:33:00",
               "start_ts": "2026-12-30 03:19:00",
@@ -90,16 +70,36 @@
               "top": 48102.35,
               "move_size": 211.39,
               "used": false
+            },
+            {
+              "created_ts": "2026-12-30 03:51:00",
+              "start_ts": "2026-12-30 03:38:00",
+              "bars": 14,
+              "type": "BULLISH",
+              "bottom": 47934.4,
+              "top": 47954.3,
+              "move_size": 180.93,
+              "used": false
+            },
+            {
+              "created_ts": "2026-12-30 03:53:00",
+              "start_ts": "2026-12-30 03:52:00",
+              "bars": 2,
+              "type": "BULLISH",
+              "bottom": 47880.0,
+              "top": 47894.69,
+              "move_size": 133.52,
+              "used": false
             }
           ],
-          "last_checked_ts": "2026-12-30 03:50:00",
+          "last_checked_ts": "2026-12-30 03:55:00",
           "leg_state": {
             "active_dir": -1,
-            "first_open": 48115.33,
-            "last_same_close": 48004.52,
-            "ext_body": 48004.52,
-            "start_ts": "2026-12-30 03:38:00",
-            "bars": 13
+            "first_open": 47934.63,
+            "last_same_close": 47839.91,
+            "ext_body": 47839.91,
+            "start_ts": "2026-12-30 03:54:00",
+            "bars": 2
           }
         }
       }
@@ -107,7 +107,7 @@
     "XAU/USD": {
       "last_feed": "TradingView:OANDA:XAUUSD",
       "is_connected": true,
-      "last_price": 3550.95,
+      "last_price": 3550.57,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
@@ -145,39 +145,19 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-30 03:45:00",
+          "last_checked_ts": "2026-12-30 03:50:00",
           "leg_state": {
             "active_dir": -1,
             "first_open": 3555.065,
             "last_same_close": 3548.265,
             "ext_body": 3548.265,
             "start_ts": "2026-12-30 03:30:00",
-            "bars": 4
+            "bars": 5
           }
         },
         "1m": {
           "sl_pct": 0.0007,
           "active_zones": [
-            {
-              "created_ts": "2026-12-30 03:34:00",
-              "start_ts": "2026-12-30 03:33:00",
-              "bars": 2,
-              "type": "BEARISH",
-              "top": 3550.76,
-              "bottom": 3550.52,
-              "move_size": 2.26,
-              "used": false
-            },
-            {
-              "created_ts": "2026-12-30 03:36:00",
-              "start_ts": "2026-12-30 03:34:00",
-              "bars": 3,
-              "type": "BULLISH",
-              "bottom": 3548.26,
-              "top": 3548.54,
-              "move_size": 2.5,
-              "used": false
-            },
             {
               "created_ts": "2026-12-30 03:42:00",
               "start_ts": "2026-12-30 03:36:00",
@@ -187,16 +167,36 @@
               "bottom": 3551.78,
               "move_size": 3.95,
               "used": false
+            },
+            {
+              "created_ts": "2026-12-30 03:56:00",
+              "start_ts": "2026-12-30 03:42:00",
+              "bars": 15,
+              "type": "BULLISH",
+              "bottom": 3549.83,
+              "top": 3550.1,
+              "move_size": 2.43,
+              "used": false
+            },
+            {
+              "created_ts": "2026-12-30 03:57:00",
+              "start_ts": "2026-12-30 03:56:00",
+              "bars": 2,
+              "type": "BEARISH",
+              "top": 3553.38,
+              "bottom": 3552.99,
+              "move_size": 3.55,
+              "used": false
             }
           ],
-          "last_checked_ts": "2026-12-30 03:53:00",
+          "last_checked_ts": "2026-12-30 03:58:00",
           "leg_state": {
             "active_dir": -1,
-            "first_open": 3552.255,
-            "last_same_close": 3549.83,
-            "ext_body": 3549.83,
-            "start_ts": "2026-12-30 03:42:00",
-            "bars": 12
+            "first_open": 3553.38,
+            "last_same_close": 3550.11,
+            "ext_body": 3550.035,
+            "start_ts": "2026-12-30 03:57:00",
+            "bars": 2
           }
         }
       }
