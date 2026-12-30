@@ -16,7 +16,7 @@ from strategy import (
     send_telegram, upsert_live_status_message
 )
 
-ENGINE_VER = "cb_gold_copymatch_v3"
+ENGINE_VER = "cb_gold_copymatch_v4"
 MAX_CATCHUP_BARS_MAP = {"5m": 24, "1m": 30}
 
 SCAN_INTERVAL_SEC = int(os.getenv("SCAN_INTERVAL_SEC", "60"))    # Har 60 sec scan
@@ -494,7 +494,7 @@ def build_live_dashboard_text(state: dict, trades: pd.DataFrame, now_utc: pd.Tim
     today_ist = utc_to_ist_date(now_utc)
     day_pnl = float(state["daily_pnl"].get(today_ist, 0.0))
     lines = [
-        f"LIVE COPY-MATCH QFL (BTC+GOLD | 5m+1m) | {now_ist_str()}",
+        f"LIVE COPY-MATCH QFL v4 (BTC+GOLD | 5m+1m) | {now_ist_str()}",
         f"Capital: ${state['capital']:.2f} | Today (IST): ${day_pnl:+.2f} / -${DAILY_LOSS_LIMIT:.0f}",
         "------------------------------",
     ]
@@ -794,7 +794,7 @@ def run_one_scan_cycle(state: dict, trades: pd.DataFrame, cycle_num: int) -> pd.
         stat_lines.append(format_stats("TOTAL", take_df))
 
         hdr = (
-            f"QFL COPY-MATCH v3 CONNECTED ({today_ist} IST)"
+            f"QFL COPY-MATCH v4 CONNECTED ({today_ist} IST)"
             if any_first_run
             else f"Daily QFL Copy-Match Report ({today_ist} IST)"
         )
@@ -802,7 +802,7 @@ def run_one_scan_cycle(state: dict, trades: pd.DataFrame, cycle_num: int) -> pd.
             hdr,
             *pair_summaries,
             "Patterns: Bullish (R->G), Positive (G->G) | Bearish (G->R), Negative (R->R)",
-            f"Rules: BTC ($500 5m / $100 1m) | XAU ($5 5m / $2 1m) | Fixed SL ${FIXED_RISK_USD:.0f} | Fixed 1:{RR_TARGET:.0f}",
+            f"Rules: BTC ($398 5m / $199 1m) | XAU ($8.138 5m / $4.069 1m) | Fixed SL ${FIXED_RISK_USD:.0f} | Fixed 1:{RR_TARGET:.0f}",
             *stat_lines,
             f"Open Trades: {open_cnt}/{MAX_TOTAL_OPEN_TRADES} | Shared Capital: ${state['capital']:.2f}",
         ]))
