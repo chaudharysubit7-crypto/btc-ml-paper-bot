@@ -10,23 +10,23 @@
     "BTC/USD": {
       "last_feed": "Coinbase:BTC-USD",
       "is_connected": true,
-      "last_price": 48623.63,
+      "last_price": 48667.37,
       "last_trend": "BULL",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
         "5m": {
           "sl_pct": 0.0016,
-          "last_checked_ts": "2026-12-30 11:55:00",
+          "last_checked_ts": "2026-12-30 12:00:00",
           "leg_state": {
             "active_dir": -1,
             "first_open": 48881.91,
             "last_same_close": 48588.42,
             "ext_body": 48588.42,
             "ext_body_ts": "2026-12-30 11:55:00",
-            "ext_wick": 48580.21,
+            "ext_wick": 48564.4,
             "start_ts": "2026-12-30 11:30:00",
             "end_ts": "2026-12-30 11:55:00",
-            "bars": 3
+            "bars": 4
           },
           "supply_moves": [
             {
@@ -107,17 +107,17 @@
         },
         "1m": {
           "sl_pct": 0.0008,
-          "last_checked_ts": "2026-12-30 12:01:00",
+          "last_checked_ts": "2026-12-30 12:05:00",
           "leg_state": {
-            "active_dir": -1,
-            "first_open": 48676.32,
-            "last_same_close": 48591.99,
-            "ext_body": 48591.99,
-            "ext_body_ts": "2026-12-30 12:01:00",
-            "ext_wick": 48564.4,
-            "start_ts": "2026-12-30 11:56:00",
-            "end_ts": "2026-12-30 12:00:00",
-            "bars": 5
+            "active_dir": 1,
+            "first_open": 48591.99,
+            "last_same_close": 48683.87,
+            "ext_body": 48683.87,
+            "ext_body_ts": "2026-12-30 12:05:00",
+            "ext_wick": 48692.55,
+            "start_ts": "2026-12-30 12:01:00",
+            "end_ts": "2026-12-30 12:04:00",
+            "bars": 3
           },
           "supply_moves": [
             {
@@ -132,7 +132,7 @@
               "height": 117.35,
               "leg_high": 48613.02,
               "leg_low": 48495.67,
-              "used": false,
+              "used": true,
               "touch_alerted": true,
               "touch_anchor_ts": "2026-12-30 11:56:00",
               "touch_alert_ts": "2026-12-30 12:02:43"
@@ -235,22 +235,22 @@
     "XAU/USD": {
       "last_feed": "TradingView:OANDA:XAUUSD",
       "is_connected": true,
-      "last_price": 3537.41,
+      "last_price": 3536.94,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
         "5m": {
           "sl_pct": 0.001,
-          "last_checked_ts": "2026-12-30 11:55:00",
+          "last_checked_ts": "2026-12-30 12:00:00",
           "leg_state": {
-            "active_dir": 1,
-            "first_open": 3534.165,
-            "last_same_close": 3538.13,
-            "ext_body": 3538.13,
-            "ext_body_ts": "2026-12-30 11:55:00",
-            "ext_wick": 3538.3,
+            "active_dir": -1,
+            "first_open": 3538.13,
+            "last_same_close": 3533.985,
+            "ext_body": 3533.985,
+            "ext_body_ts": "2026-12-30 12:00:00",
+            "ext_wick": 3532.765,
             "start_ts": "2026-12-30 11:55:00",
-            "end_ts": "2026-12-30 11:55:00",
+            "end_ts": "2026-12-30 12:00:00",
             "bars": 1
           },
           "supply_moves": [
@@ -366,17 +366,17 @@
         },
         "1m": {
           "sl_pct": 0.0008,
-          "last_checked_ts": "2026-12-30 12:03:00",
+          "last_checked_ts": "2026-12-30 12:08:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 3532.955,
-            "last_same_close": 3536.745,
-            "ext_body": 3536.745,
-            "ext_body_ts": "2026-12-30 12:03:00",
-            "ext_wick": 3537.18,
+            "last_same_close": 3537.77,
+            "ext_body": 3537.87,
+            "ext_body_ts": "2026-12-30 12:08:00",
+            "ext_wick": 3538.025,
             "start_ts": "2026-12-30 11:58:00",
-            "end_ts": "2026-12-30 12:03:00",
-            "bars": 3
+            "end_ts": "2026-12-30 12:04:00",
+            "bars": 8
           },
           "supply_moves": [
             {
