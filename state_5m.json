@@ -10,23 +10,23 @@
     "BTC/USD": {
       "last_feed": "Coinbase:BTC-USD",
       "is_connected": true,
-      "last_price": 48662.54,
+      "last_price": 48864.21,
       "last_trend": "BULL",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
         "5m": {
           "sl_pct": 0.0016,
-          "last_checked_ts": "2026-12-30 15:30:00",
+          "last_checked_ts": "2026-12-30 15:35:00",
           "leg_state": {
             "active_dir": -1,
             "first_open": 49123.93,
             "last_same_close": 48745.49,
             "ext_body": 48745.49,
             "ext_body_ts": "2026-12-30 15:30:00",
-            "ext_wick": 48714.4,
+            "ext_wick": 48601.01,
             "start_ts": "2026-12-30 14:55:00",
             "end_ts": "2026-12-30 15:30:00",
-            "bars": 5
+            "bars": 6
           },
           "supply_moves": [
             {
@@ -141,17 +141,17 @@
         },
         "1m": {
           "sl_pct": 0.0008,
-          "last_checked_ts": "2026-12-30 15:35:00",
+          "last_checked_ts": "2026-12-30 15:40:00",
           "leg_state": {
-            "active_dir": -1,
-            "first_open": 48854.94,
-            "last_same_close": 48673.51,
-            "ext_body": 48673.51,
-            "ext_body_ts": "2026-12-30 15:35:00",
-            "ext_wick": 48637.55,
-            "start_ts": "2026-12-30 15:34:00",
-            "end_ts": "2026-12-30 15:35:00",
-            "bars": 1
+            "active_dir": 1,
+            "first_open": 48669.62,
+            "last_same_close": 48845.62,
+            "ext_body": 48845.62,
+            "ext_body_ts": "2026-12-30 15:40:00",
+            "ext_wick": 48888.84,
+            "start_ts": "2026-12-30 15:36:00",
+            "end_ts": "2026-12-30 15:39:00",
+            "bars": 2
           },
           "supply_moves": [
             {
@@ -269,23 +269,23 @@
     "XAU/USD": {
       "last_feed": "TradingView:OANDA:XAUUSD",
       "is_connected": true,
-      "last_price": 3542.59,
+      "last_price": 3541.12,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
         "5m": {
           "sl_pct": 0.001,
-          "last_checked_ts": "2026-12-30 15:30:00",
+          "last_checked_ts": "2026-12-30 15:35:00",
           "leg_state": {
             "active_dir": -1,
             "first_open": 3557.085,
-            "last_same_close": 3543.1,
-            "ext_body": 3543.1,
-            "ext_body_ts": "2026-12-30 15:30:00",
-            "ext_wick": 3542.465,
+            "last_same_close": 3543.07,
+            "ext_body": 3543.07,
+            "ext_body_ts": "2026-12-30 15:35:00",
+            "ext_wick": 3538.51,
             "start_ts": "2026-12-30 14:55:00",
-            "end_ts": "2026-12-30 15:30:00",
-            "bars": 5
+            "end_ts": "2026-12-30 15:35:00",
+            "bars": 6
           },
           "supply_moves": [
             {
@@ -400,17 +400,17 @@
         },
         "1m": {
           "sl_pct": 0.0008,
-          "last_checked_ts": "2026-12-30 15:38:00",
+          "last_checked_ts": "2026-12-30 15:43:00",
           "leg_state": {
             "active_dir": -1,
-            "first_open": 3543.37,
-            "last_same_close": 3540.055,
-            "ext_body": 3540.055,
-            "ext_body_ts": "2026-12-30 15:36:00",
-            "ext_wick": 3538.51,
-            "start_ts": "2026-12-30 15:35:00",
-            "end_ts": "2026-12-30 15:36:00",
-            "bars": 3
+            "first_open": 3544.1,
+            "last_same_close": 3541.165,
+            "ext_body": 3541.165,
+            "ext_body_ts": "2026-12-30 15:43:00",
+            "ext_wick": 3540.965,
+            "start_ts": "2026-12-30 15:40:00",
+            "end_ts": "2026-12-30 15:43:00",
+            "bars": 1
           },
           "supply_moves": [
             {
@@ -496,9 +496,9 @@
               "leg_low": 3553.95,
               "leg_high": 3558.32,
               "used": false,
-              "touch_alerted": false,
-              "touch_anchor_ts": "",
-              "touch_alert_ts": ""
+              "touch_alerted": true,
+              "touch_anchor_ts": "2026-12-30 15:36:00",
+              "touch_alert_ts": "2026-12-30 15:41:19"
             },
             {
               "id": "D11",
