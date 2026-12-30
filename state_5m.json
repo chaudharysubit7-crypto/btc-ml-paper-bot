@@ -11,23 +11,23 @@
     "BTC/USD": {
       "last_feed": "Coinbase:BTC-USD",
       "is_connected": true,
-      "last_price": 48909.67,
+      "last_price": 48676.58,
       "last_trend": "BULL",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
         "5m": {
           "sl_pct": 0.0016,
-          "last_checked_ts": "2026-12-30 21:45:00",
+          "last_checked_ts": "2026-12-30 21:50:00",
           "leg_state": {
-            "active_dir": 1,
-            "first_open": 48659.28,
-            "last_same_close": 48979.42,
-            "ext_body": 48979.42,
-            "ext_body_ts": "2026-12-30 21:45:00",
-            "ext_wick": 49011.12,
-            "start_ts": "2026-12-30 21:30:00",
-            "end_ts": "2026-12-30 21:45:00",
-            "bars": 3
+            "active_dir": -1,
+            "first_open": 49015.01,
+            "last_same_close": 48784.0,
+            "ext_body": 48784.0,
+            "ext_body_ts": "2026-12-30 21:50:00",
+            "ext_wick": 48755.66,
+            "start_ts": "2026-12-30 21:50:00",
+            "end_ts": "2026-12-30 21:50:00",
+            "bars": 1
           },
           "supply_moves": [
             {
@@ -44,8 +44,8 @@
               "leg_low": 48585.05,
               "used": false,
               "touch_alerted": true,
-              "touch_anchor_ts": "2026-12-30 14:55:00",
-              "touch_alert_ts": "2026-12-30 15:37:27"
+              "touch_anchor_ts": "2026-12-30 21:50:00",
+              "touch_alert_ts": "2026-12-30 21:56:24"
             },
             {
               "id": "S7",
@@ -142,17 +142,17 @@
         },
         "1m": {
           "sl_pct": 0.0008,
-          "last_checked_ts": "2026-12-30 21:52:00",
+          "last_checked_ts": "2026-12-30 21:55:00",
           "leg_state": {
             "active_dir": -1,
             "first_open": 49015.01,
-            "last_same_close": 48909.67,
-            "ext_body": 48909.67,
-            "ext_body_ts": "2026-12-30 21:52:00",
-            "ext_wick": 48908.66,
+            "last_same_close": 48714.83,
+            "ext_body": 48714.83,
+            "ext_body_ts": "2026-12-30 21:55:00",
+            "ext_wick": 48624.15,
             "start_ts": "2026-12-30 21:50:00",
-            "end_ts": "2026-12-30 21:52:00",
-            "bars": 2
+            "end_ts": "2026-12-30 21:55:00",
+            "bars": 5
           },
           "supply_moves": [
             {
@@ -270,23 +270,23 @@
     "XAU/USD": {
       "last_feed": "TradingView:OANDA:XAUUSD",
       "is_connected": true,
-      "last_price": 3526.53,
+      "last_price": 3526.64,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
         "5m": {
           "sl_pct": 0.0011,
-          "last_checked_ts": "2026-12-30 21:45:00",
+          "last_checked_ts": "2026-12-30 21:50:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 3521.09,
-            "last_same_close": 3525.625,
-            "ext_body": 3525.625,
-            "ext_body_ts": "2026-12-30 21:45:00",
-            "ext_wick": 3525.75,
+            "last_same_close": 3526.62,
+            "ext_body": 3526.62,
+            "ext_body_ts": "2026-12-30 21:50:00",
+            "ext_wick": 3526.99,
             "start_ts": "2026-12-30 21:00:00",
-            "end_ts": "2026-12-30 21:45:00",
-            "bars": 1
+            "end_ts": "2026-12-30 21:50:00",
+            "bars": 2
           },
           "supply_moves": [
             {
@@ -401,17 +401,17 @@
         },
         "1m": {
           "sl_pct": 0.0007,
-          "last_checked_ts": "2026-12-30 21:53:00",
+          "last_checked_ts": "2026-12-30 21:58:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 3523.595,
-            "last_same_close": 3526.765,
-            "ext_body": 3526.765,
-            "ext_body_ts": "2026-12-30 21:53:00",
-            "ext_wick": 3526.765,
+            "last_same_close": 3527.125,
+            "ext_body": 3527.255,
+            "ext_body_ts": "2026-12-30 21:57:00",
+            "ext_wick": 3527.28,
             "start_ts": "2026-12-30 21:47:00",
-            "end_ts": "2026-12-30 21:53:00",
-            "bars": 6
+            "end_ts": "2026-12-30 21:56:00",
+            "bars": 11
           },
           "supply_moves": [
             {
