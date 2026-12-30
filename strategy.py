@@ -10,7 +10,7 @@ import pandas as pd
 import websocket
 
 # ==========================================================
-# SHARED ACCOUNT & MULTI-CANDLE DUAL-TF STRATEGY PARAMETERS
+# SHARED ACCOUNT & COPY-MATCH DUAL-TF STRATEGY PARAMETERS
 # ==========================================================
 ENTRY_TIMEFRAMES = ["5m", "1m"]
 TF_MINUTES_MAP = {"5m": 5, "1m": 1}
@@ -18,8 +18,11 @@ TF_MINUTES_MAP = {"5m": 5, "1m": 1}
 START_CAPITAL = 200.0          # Shared starting paper capital ($)
 FIXED_RISK_USD = 5.0           # Fixed $5 risk per trade
 DAILY_LOSS_LIMIT = 20.0        # -$20 shared max daily loss (IST day)
-MAX_ACTIVE_ZONES = 3           # Last 3 unused single-use zones per (pair, tf)
-QFL_RATIO = 0.89               # Grey box: 0.89 to 1.00
+
+MAX_REF_MOVES = 3              # Last 3 Supply (S) + Last 3 Demand (D) moves per (pair, tf)
+QFL_MIN = 0.89                 # Copy-match grey box start (89%)
+QFL_MAX = 1.00                 # Copy-match grey box end (100%)
+WICK_TOL = 0.03                # Max 3% wick sweep tolerance beyond 100% (close must hold box)
 LEG_REV_ATR_MULT = 1.25        # Multi-candle leg reversal sensitivity
 
 RR_TARGET = 2.0                # Fixed 1:2 RR ($10 profit target, no trailing)
@@ -28,7 +31,6 @@ MAX_OPEN_PER_PAIR = 2          # 5m + 1m dono ek saath chal sakte hain
 MAX_TOTAL_OPEN_TRADES = 4      # Total max open across all 4 streams
 EMA_PERIOD = 20                # 30m & 4H EMA20 trend filter
 
-# True = Primary feed fail hone par backup feed use kare
 ENABLE_FALLBACK_FEED = os.getenv("ENABLE_FALLBACK_FEED", "1") == "1"
 
 PAIRS_CONFIG = {
@@ -41,21 +43,21 @@ PAIRS_CONFIG = {
         "fallback_symbols": ["BTC_USDT", "BTC_USD"],
         "tf_params": {
             "5m": {
-                "min_move_body": 500.0,   # $500+ multi-candle 5m impulse
-                "base_sl_pct": 0.0016,    # 0.16% base SL
-                "min_sl_pct": 0.0012,     # 0.12% min SL
-                "max_sl_pct": 0.0020,     # 0.20% max SL
-                "sl_step": 0.0002,        # +/-0.02% step
-                "max_hold_bars": 120,     # 10 hours
+                "min_move_body": 500.0,   # $500+ multi-candle 5m leg
+                "base_sl_pct": 0.0016,
+                "min_sl_pct": 0.0012,
+                "max_sl_pct": 0.0020,
+                "sl_step": 0.0002,
+                "max_hold_bars": 120,
                 "max_delay_min": 20,
             },
             "1m": {
-                "min_move_body": 100.0,   # $100+ multi-candle 1m impulse
-                "base_sl_pct": 0.0012,    # 0.12% base SL
-                "min_sl_pct": 0.0008,     # 0.08% min SL
-                "max_sl_pct": 0.0016,     # 0.16% max SL
-                "sl_step": 0.0001,        # +/-0.01% step
-                "max_hold_bars": 180,     # 3 hours
+                "min_move_body": 100.0,   # $100+ multi-candle 1m leg
+                "base_sl_pct": 0.0012,
+                "min_sl_pct": 0.0008,
+                "max_sl_pct": 0.0016,
+                "sl_step": 0.0001,
+                "max_hold_bars": 180,
                 "max_delay_min": 5,
             },
         },
@@ -70,21 +72,21 @@ PAIRS_CONFIG = {
         "yahoo_symbol": "GC=F",
         "tf_params": {
             "5m": {
-                "min_move_body": 5.0,     # $5.00+ (50 pips) multi-candle 5m Gold impulse
-                "base_sl_pct": 0.0010,    # 0.10% base SL
-                "min_sl_pct": 0.0007,     # 0.07% min SL
-                "max_sl_pct": 0.0015,     # 0.15% max SL
-                "sl_step": 0.0001,        # +/-0.01% step
-                "max_hold_bars": 120,     # 10 hours
+                "min_move_body": 5.0,     # $5.00+ multi-candle 5m Gold leg
+                "base_sl_pct": 0.0010,
+                "min_sl_pct": 0.0007,
+                "max_sl_pct": 0.0015,
+                "sl_step": 0.0001,
+                "max_hold_bars": 120,
                 "max_delay_min": 20,
             },
             "1m": {
-                "min_move_body": 2.0,     # $2.00+ (20 pips) multi-candle 1m Gold impulse
-                "base_sl_pct": 0.0007,    # 0.07% base SL
-                "min_sl_pct": 0.0005,     # 0.05% min SL
-                "max_sl_pct": 0.0012,     # 0.12% max SL
-                "sl_step": 0.0001,        # +/-0.01% step
-                "max_hold_bars": 180,     # 3 hours
+                "min_move_body": 2.0,     # $2.00+ multi-candle 1m Gold leg
+                "base_sl_pct": 0.0007,
+                "min_sl_pct": 0.0005,
+                "max_sl_pct": 0.0012,
+                "sl_step": 0.0001,
+                "max_hold_bars": 180,
                 "max_delay_min": 5,
             },
         },
@@ -97,7 +99,6 @@ CRYPTO_COM_URL = "https://api.crypto.com/exchange/v1/public/get-candlestick"
 TWELVE_DATA_URL = "https://api.twelvedata.com/time_series"
 YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
 
-# In-memory caches & visible feed diagnostics
 _HTF_CACHE: Dict[Tuple, Tuple[float, pd.DataFrame]] = {}
 _LAST_FEED_NOTE: Dict[str, str] = {}
 
@@ -194,7 +195,6 @@ def _attach_htf_emas_and_atr(df_entry: pd.DataFrame, entry_min: int, df_30m: pd.
 
     base = df_entry.sort_values("time").reset_index(drop=True).copy()
 
-    # Wilder ATR-14 for multi-candle leg reversal threshold
     prev_close = base["close"].shift(1)
     tr = pd.concat(
         [
@@ -237,7 +237,6 @@ def fetch_coinbase_candles(product_id: str, granularity_sec: int) -> Tuple[pd.Da
             if not isinstance(data, list) or not data:
                 last_err = "Empty candle list"
                 break
-            # Coinbase schema: [time, low, high, open, close, volume]
             df = pd.DataFrame(data, columns=["t", "low", "high", "open", "close", "volume"])
             df["time"] = pd.to_datetime(pd.to_numeric(df["t"], errors="coerce"), unit="s", utc=True).dt.tz_localize(None)
             for col in ("open", "high", "low", "close", "volume"):
@@ -266,7 +265,6 @@ def _fetch_coinbase_dual_bundle(product_id: str) -> Tuple[Dict[str, pd.DataFrame
     df_5m, form_5m = _split_closed_and_forming(raw_5m, 5, now_utc)
     df_1m, form_1m = _split_closed_and_forming(raw_1m, 1, now_utc)
 
-    # 30m resampled from 5m (300 x 5m = 25h -> ~50 bars); 4H resampled from 1h (cached 10 min)
     df_30m = _resample_closed(df_5m, "30min", 30, 5)
     key = ("coinbase", product_id, "1h")
     now_ep = time.time()
@@ -634,10 +632,6 @@ def _fetch_yahoo_gold_dual_fallback(symbol: str) -> Tuple[Dict[str, pd.DataFrame
 
 
 def fetch_dual_market_data_for_pair(pair_name: str, allow_twelvedata: bool = True) -> Tuple[Dict[str, pd.DataFrame], Dict[str, Optional[dict]], str]:
-    """
-    BTC/USD : Coinbase BTC-USD -> TV COINBASE:BTCUSD -> Crypto.com BTC_USDT
-    XAU/USD : TV Spot (OANDA -> FOREXCOM -> TVC:GOLD) -> TwelveData -> Crypto.com PAXG -> Yahoo GC=F
-    """
     cfg = PAIRS_CONFIG[pair_name]
     notes = []
 
@@ -683,15 +677,17 @@ def fetch_dual_market_data_for_pair(pair_name: str, allow_twelvedata: bool = Tru
 
 
 # ==========================================================
-# MULTI-CANDLE IMPULSE LEG & SIGNAL ENGINE
+# MULTI-CANDLE LEG TRACKER (DEMAND = UP, SUPPLY = DOWN)
 # ==========================================================
-def update_multi_candle_leg(row, leg_state: dict, min_move_body: float) -> Optional[dict]:
+def update_multi_candle_leg(row, leg_state: dict, min_move_body: float, move_seq: dict) -> Optional[dict]:
     """
-    Tracks a multi-candle body-to-body impulse leg (first open -> last same-color close).
-    Finalizes and returns a QFL 0.89-1.00 zone when the leg reverses by >= rev_th
-    and total body-to-body move >= min_move_body. Zero lookahead.
+    Tracks the active body-to-body directional leg (first open -> last same-color close)
+    plus wick extreme for copy-match projection. Zero lookahead.
+      - Completed UP leg   -> DEMAND move (D1, D2, ...) used in BEAR markets for SELL setups
+      - Completed DOWN leg -> SUPPLY move (S1, S2, ...) used in BULL markets for BUY setups
     """
     o, c = float(row["open"]), float(row["close"])
+    h, l = float(row["high"]), float(row["low"])
     atr = float(row.get("atr_14", 0.0))
     ts_str = str(row["time"])
     b_hi, b_lo = max(o, c), min(o, c)
@@ -704,19 +700,21 @@ def update_multi_candle_leg(row, leg_state: dict, min_move_body: float) -> Optio
             "first_open": o,
             "last_same_close": c,
             "ext_body": b_hi if active_dir == 1 else b_lo,
+            "ext_wick": h if active_dir == 1 else l,
             "start_ts": ts_str,
             "bars": 1,
         })
         return None
 
     rev_th = max(atr * LEG_REV_ATR_MULT, float(min_move_body) * 0.25)
-    completed_zone = None
+    completed_move = None
 
     if int(leg_state["active_dir"]) == 1:
         if c > o and c >= float(leg_state["last_same_close"]):
             leg_state["last_same_close"] = c
         if b_hi >= float(leg_state["ext_body"]):
             leg_state["ext_body"] = b_hi
+        leg_state["ext_wick"] = max(float(leg_state.get("ext_wick", h)), h)
         leg_state["bars"] = int(leg_state.get("bars", 1)) + 1
 
         if (float(leg_state["ext_body"]) - b_lo) >= rev_th:
@@ -724,15 +722,20 @@ def update_multi_candle_leg(row, leg_state: dict, min_move_body: float) -> Optio
             leg_high = float(leg_state["last_same_close"])
             leg_sz = max(0.0, leg_high - leg_low)
             if leg_sz >= float(min_move_body):
-                completed_zone = {
+                move_seq["D"] = int(move_seq.get("D", 0)) + 1
+                completed_move = {
+                    "id": f"D{move_seq['D']}",
+                    "type": "DEMAND",
                     "created_ts": ts_str,
                     "start_ts": str(leg_state.get("start_ts", ts_str)),
                     "bars": int(leg_state["bars"]),
-                    "type": "BEARISH",
-                    "top": round(leg_high, 2),
-                    "bottom": round(leg_low + QFL_RATIO * leg_sz, 2),
-                    "move_size": round(leg_sz, 2),
+                    "height": round(leg_sz, 2),
+                    "leg_low": round(leg_low, 2),
+                    "leg_high": round(leg_high, 2),
                     "used": False,
+                    "touch_alerted": False,
+                    "touch_anchor_ts": "",
+                    "touch_alert_ts": "",
                 }
             new_start = float(leg_state["ext_body"])
             leg_state.update({
@@ -740,6 +743,7 @@ def update_multi_candle_leg(row, leg_state: dict, min_move_body: float) -> Optio
                 "first_open": new_start,
                 "last_same_close": c if c < o else b_lo,
                 "ext_body": b_lo,
+                "ext_wick": l,
                 "start_ts": ts_str,
                 "bars": 1,
             })
@@ -748,6 +752,7 @@ def update_multi_candle_leg(row, leg_state: dict, min_move_body: float) -> Optio
             leg_state["last_same_close"] = c
         if b_lo <= float(leg_state["ext_body"]):
             leg_state["ext_body"] = b_lo
+        leg_state["ext_wick"] = min(float(leg_state.get("ext_wick", l)), l)
         leg_state["bars"] = int(leg_state.get("bars", 1)) + 1
 
         if (b_hi - float(leg_state["ext_body"])) >= rev_th:
@@ -755,15 +760,20 @@ def update_multi_candle_leg(row, leg_state: dict, min_move_body: float) -> Optio
             leg_low = float(leg_state["last_same_close"])
             leg_sz = max(0.0, leg_high - leg_low)
             if leg_sz >= float(min_move_body):
-                completed_zone = {
+                move_seq["S"] = int(move_seq.get("S", 0)) + 1
+                completed_move = {
+                    "id": f"S{move_seq['S']}",
+                    "type": "SUPPLY",
                     "created_ts": ts_str,
                     "start_ts": str(leg_state.get("start_ts", ts_str)),
                     "bars": int(leg_state["bars"]),
-                    "type": "BULLISH",
-                    "bottom": round(leg_low, 2),
-                    "top": round(leg_high - QFL_RATIO * leg_sz, 2),
-                    "move_size": round(leg_sz, 2),
+                    "height": round(leg_sz, 2),
+                    "leg_high": round(leg_high, 2),
+                    "leg_low": round(leg_low, 2),
                     "used": False,
+                    "touch_alerted": False,
+                    "touch_anchor_ts": "",
+                    "touch_alert_ts": "",
                 }
             new_start = float(leg_state["ext_body"])
             leg_state.update({
@@ -771,52 +781,221 @@ def update_multi_candle_leg(row, leg_state: dict, min_move_body: float) -> Optio
                 "first_open": new_start,
                 "last_same_close": c if c > o else b_hi,
                 "ext_body": b_hi,
+                "ext_wick": h,
                 "start_ts": ts_str,
                 "bars": 1,
             })
 
-    return completed_zone
+    return completed_move
 
 
-def check_signal_on_bar(row, prev_row, active_zones: list) -> Tuple[Optional[str], Optional[dict]]:
-    """Checks 30m+4H EMA20 trend + opposite-color engulfing + unused QFL zone touch."""
+# ==========================================================
+# COPY-MATCH ENGINE:
+#   BULL trend -> Copy SUPPLY (down leg) on DN pullback -> BUY
+#   BEAR trend -> Copy DEMAND (up leg)   on UP pullback -> SELL
+# ==========================================================
+def match_copy_zone(
+    moves: list,
+    leg_state: dict,
+    side: str,
+    probe_px: float,
+    close_px: float,
+    bar_ts_str: str,
+    require_hold: bool = True,
+    ignore_touch_alerted: bool = False,
+) -> Optional[dict]:
+    if not moves or not leg_state or "active_dir" not in leg_state:
+        return None
+
+    is_buy = (side == "BUY")
+    active_dir = int(leg_state["active_dir"])
+    # BUY copies a SUPPLY move onto the active DOWN pullback (-1)
+    # SELL copies a DEMAND move onto the active UP pullback (+1)
+    if (is_buy and active_dir != -1) or ((not is_buy) and active_dir != 1):
+        return None
+
+    anchor = float(leg_state["first_open"])
+    anchor_ts = str(leg_state.get("start_ts", ""))
+    ext_wick = float(leg_state.get("ext_wick", probe_px))
+
+    if is_buy:
+        cur_wick = min(ext_wick, float(probe_px))
+        dist = anchor - cur_wick
+    else:
+        cur_wick = max(ext_wick, float(probe_px))
+        dist = cur_wick - anchor
+
+    if dist <= 0:
+        return None
+
+    max_ratio = QFL_MAX + WICK_TOL
+    bar_dt = pd.to_datetime(bar_ts_str)
+    best = None
+    best_score = 999.0
+
+    for m in reversed(moves):
+        if m.get("used", False):
+            continue
+        if ignore_touch_alerted and m.get("touch_alerted", False) and m.get("touch_anchor_ts", "") == anchor_ts:
+            continue
+        if pd.to_datetime(m.get("created_ts", "")) >= bar_dt:
+            continue
+
+        ref_h = float(m.get("height", 0.0))
+        if ref_h <= 0:
+            continue
+
+        ratio = dist / ref_h
+        if not (QFL_MIN <= ratio <= max_ratio):
+            continue
+
+        if is_buy:
+            z_top = anchor - QFL_MIN * ref_h
+            z_bot = anchor - QFL_MAX * ref_h
+            sweep_bot = anchor - max_ratio * ref_h
+            probe_ok = (float(probe_px) <= z_top) and (float(probe_px) >= sweep_bot)
+            hold_ok = (float(close_px) >= z_bot) if require_hold else True
+        else:
+            z_bot = anchor + QFL_MIN * ref_h
+            z_top = anchor + QFL_MAX * ref_h
+            sweep_top = anchor + max_ratio * ref_h
+            probe_ok = (float(probe_px) >= z_bot) and (float(probe_px) <= sweep_top)
+            hold_ok = (float(close_px) <= z_top) if require_hold else True
+
+        if probe_ok and hold_ok:
+            score = abs(ratio - 1.0)
+            if score < best_score:
+                best_score = score
+                best = {
+                    "move_obj": m,
+                    "id": str(m.get("id", "")),
+                    "move_type": str(m.get("type", "SUPPLY" if is_buy else "DEMAND")),
+                    "side": side,
+                    "move_size": round(ref_h, 2),
+                    "bars": int(m.get("bars", 1)),
+                    "anchor": round(anchor, 2),
+                    "anchor_ts": anchor_ts,
+                    "bottom": round(z_bot, 2),
+                    "top": round(z_top, 2),
+                    "ratio": round(ratio, 3),
+                }
+
+    return best
+
+
+def get_active_copy_preview(tst: dict, trend_lbl: str) -> str:
+    """Short dashboard preview of the next Supply/Demand copy-match target."""
+    leg = tst.get("leg_state", {})
+    if not leg or "active_dir" not in leg:
+        return "--"
+    active_dir = int(leg["active_dir"])
+    anchor = float(leg["first_open"])
+    anchor_ts = str(leg.get("start_ts", ""))
+    ext_wick = float(leg.get("ext_wick", anchor))
+
+    if trend_lbl == "BULL":
+        if active_dir != -1:
+            return "Wait DN pullback"
+        moves = [m for m in tst.get("supply_moves", []) if not m.get("used", False)]
+        if not moves:
+            return "No Supply(S)"
+        # Alerted on this pullback?
+        for m in reversed(moves):
+            if m.get("touch_alerted", False) and m.get("touch_anchor_ts", "") == anchor_ts:
+                rh = float(m["height"])
+                return f"ON ZONE BUY {m['id']} {anchor - QFL_MAX * rh:.1f}-{anchor - QFL_MIN * rh:.1f}"
+        # Nearest intact Supply projection
+        valid = []
+        for m in moves:
+            rh = float(m["height"])
+            if ext_wick >= anchor - (QFL_MAX + WICK_TOL) * rh:
+                valid.append((abs((anchor - ext_wick) / rh - 1.0), m, rh))
+        if not valid:
+            return "S breached"
+        valid.sort(key=lambda x: x[0])
+        _, bm, brh = valid[0]
+        return f"BUY {bm['id']}: {anchor - QFL_MAX * brh:.1f}-{anchor - QFL_MIN * brh:.1f}"
+
+    if trend_lbl == "BEAR":
+        if active_dir != 1:
+            return "Wait UP pullback"
+        moves = [m for m in tst.get("demand_moves", []) if not m.get("used", False)]
+        if not moves:
+            return "No Demand(D)"
+        for m in reversed(moves):
+            if m.get("touch_alerted", False) and m.get("touch_anchor_ts", "") == anchor_ts:
+                rh = float(m["height"])
+                return f"ON ZONE SELL {m['id']} {anchor + QFL_MIN * rh:.1f}-{anchor + QFL_MAX * rh:.1f}"
+        valid = []
+        for m in moves:
+            rh = float(m["height"])
+            if ext_wick <= anchor + (QFL_MAX + WICK_TOL) * rh:
+                valid.append((abs((ext_wick - anchor) / rh - 1.0), m, rh))
+        if not valid:
+            return "D breached"
+        valid.sort(key=lambda x: x[0])
+        _, bm, brh = valid[0]
+        return f"SELL {bm['id']}: {anchor + QFL_MIN * brh:.1f}-{anchor + QFL_MAX * brh:.1f}"
+
+    return "MIXED (Skip)"
+
+
+def check_signal_on_bar(row, prev_row, tst: dict) -> Tuple[Optional[str], Optional[dict]]:
+    """
+    BULL trend -> Copy SUPPLY move on DN pullback + Bullish Engulfing -> BUY
+    BEAR trend -> Copy DEMAND move on UP pullback + Bearish Engulfing -> SELL
+    """
     close = float(row["close"])
     open_ = float(row["open"])
     high = float(row["high"])
     low = float(row["low"])
     p_open = float(prev_row["open"])
     p_close = float(prev_row["close"])
+    p_high = float(prev_row["high"])
+    p_low = float(prev_row["low"])
     bar_ts_str = str(row["time"])
 
     trend_bull = (close > float(row["ema_30m"])) and (close > float(row["ema_4h"]))
     trend_bear = (close < float(row["ema_30m"])) and (close < float(row["ema_4h"]))
 
-    bull_engulf = (
-        (p_close < p_open)
-        and (close > open_)
-        and (close >= p_open)
-        and (open_ <= p_close)
-    )
-    bear_engulf = (
-        (p_close > p_open)
-        and (close < open_)
-        and (close <= p_open)
-        and (open_ >= p_close)
-    )
+    if trend_bull:
+        bull_engulf = (
+            (p_close < p_open)
+            and (close > open_)
+            and (close >= p_open)
+            and (open_ <= p_close)
+        )
+        if not bull_engulf:
+            return None, None
+        matched = match_copy_zone(
+            moves=tst.get("supply_moves", []),
+            leg_state=tst.get("leg_state", {}),
+            side="BUY",
+            probe_px=min(low, p_low),
+            close_px=close,
+            bar_ts_str=bar_ts_str,
+            require_hold=True,
+        )
+        return ("BUY", matched) if matched is not None else (None, None)
 
-    for z in active_zones:
-        if z.get("used", False):
-            continue
-        if z.get("created_ts", "") >= bar_ts_str:
-            continue
-
-        touches_qfl = (high >= float(z["bottom"])) and (low <= float(z["top"]))
-        if not touches_qfl:
-            continue
-
-        if z["type"] == "BULLISH" and bull_engulf and trend_bull:
-            return "BUY", z
-        if z["type"] == "BEARISH" and bear_engulf and trend_bear:
-            return "SELL", z
+    if trend_bear:
+        bear_engulf = (
+            (p_close > p_open)
+            and (close < open_)
+            and (close <= p_open)
+            and (open_ >= p_close)
+        )
+        if not bear_engulf:
+            return None, None
+        matched = match_copy_zone(
+            moves=tst.get("demand_moves", []),
+            leg_state=tst.get("leg_state", {}),
+            side="SELL",
+            probe_px=max(high, p_high),
+            close_px=close,
+            bar_ts_str=bar_ts_str,
+            require_hold=True,
+        )
+        return ("SELL", matched) if matched is not None else (None, None)
 
     return None, None
