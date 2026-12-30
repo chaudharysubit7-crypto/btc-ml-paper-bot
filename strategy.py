@@ -25,6 +25,12 @@ QFL_MAX = 1.00                 # Copy-match grey box end (100%)
 WICK_TOL = 0.03                # Max 3% wick sweep tolerance beyond 100% (close must hold box)
 LEG_REV_ATR_MULT = 1.25        # Multi-candle leg reversal sensitivity
 
+# 4 Confirmation Pattern Thresholds (calibrated to your chart screenshots)
+MIN_OPP_BODY_MULT = 1.50       # Bullish (R->G) & Bearish (G->R) Engulfing: body2 >= 1.5x body1
+MIN_SAME_BODY_MULT = 1.50      # Positive (G->G) & Negative (R->R) Engulfing: body2 >= 1.5x body1
+MIN_ENGULF_BODY_RATIO = 0.45   # Candle 2 body / total range >= 45% (filters weak wick/doji noise)
+ENGULF_GAP_TOL_PCT = 0.10      # 10% of body1 open tolerance for minor broker/tick offset
+
 RR_TARGET = 2.0                # Fixed 1:2 RR ($10 profit target, no trailing)
 MAX_OPEN_PER_STREAM = 1        # Max 1 open trade per (pair + timeframe)
 MAX_OPEN_PER_PAIR = 2          # 5m + 1m dono ek saath chal sakte hain
@@ -126,7 +132,6 @@ def send_telegram(message: str) -> Optional[int]:
 
 
 def upsert_live_status_message(message: str, message_id: Optional[int], mode: str = "EDIT") -> Optional[int]:
-    """Updates 1 live Telegram dashboard message (mode='EDIT') or sends a new one (mode='NEW')."""
     token = os.getenv("TELEGRAM_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
@@ -194,7 +199,6 @@ def _attach_htf_emas_and_atr(df_entry: pd.DataFrame, entry_min: int, df_30m: pd.
         return _empty_df()
 
     base = df_entry.sort_values("time").reset_index(drop=True).copy()
-
     prev_close = base["close"].shift(1)
     tr = pd.concat(
         [
@@ -677,14 +681,50 @@ def fetch_dual_market_data_for_pair(pair_name: str, allow_twelvedata: bool = Tru
 
 
 # ==========================================================
-# MULTI-CANDLE LEG TRACKER (DEMAND = UP, SUPPLY = DOWN)
+# 4 CONFIRMATION PATTERNS (From Your Uploaded Screenshots)
+#   BUY  : BULL_ENGULF (R->G) | POSITIVE_ENGULF (G->G)
+#   SELL : BEAR_ENGULF (G->R) | NEGATIVE_ENGULF (R->R)
+# ==========================================================
+def check_4_engulfing_patterns(po: float, pc: float, o: float, c: float, h: float, l: float, side: str) -> Tuple[Optional[str], float]:
+    body1 = abs(pc - po)
+    body2 = abs(c - o)
+    rng2 = max(h - l, 1e-9)
+
+    if body1 <= 1e-9 or body2 <= 1e-9:
+        return None, 0.0
+    if (body2 / rng2) < MIN_ENGULF_BODY_RATIO:
+        return None, 0.0
+
+    ratio = round(body2 / body1, 2)
+    gap_tol = body1 * ENGULF_GAP_TOL_PCT
+
+    if side == "BUY":
+        # 1. Bullish Engulfing (Red -> Green)
+        if pc < po and c > o and o <= (pc + gap_tol) and c > po and body2 >= (MIN_OPP_BODY_MULT * body1):
+            return "BULL_ENGULF (R->G)", ratio
+        # 2. Positive Engulfing (Green -> Green)
+        if pc > po and c > o and o >= po and c > pc and body2 >= (MIN_SAME_BODY_MULT * body1):
+            return "POSITIVE_ENGULF (G->G)", ratio
+    elif side == "SELL":
+        # 3. Bearish Engulfing (Green -> Red)
+        if pc > po and c < o and o >= (pc - gap_tol) and c < po and body2 >= (MIN_OPP_BODY_MULT * body1):
+            return "BEAR_ENGULF (G->R)", ratio
+        # 4. Negative Engulfing (Red -> Red)
+        if pc < po and c < o and o <= po and c < pc and body2 >= (MIN_SAME_BODY_MULT * body1):
+            return "NEGATIVE_ENGULF (R->R)", ratio
+
+    return None, 0.0
+
+
+# ==========================================================
+# MULTI-CANDLE LEG TRACKER WITH EXACT START/END PRICE & TIME
 # ==========================================================
 def update_multi_candle_leg(row, leg_state: dict, min_move_body: float, move_seq: dict) -> Optional[dict]:
     """
-    Tracks the active body-to-body directional leg (first open -> last same-color close)
-    plus wick extreme for copy-match projection. Zero lookahead.
-      - Completed UP leg   -> DEMAND move (D1, D2, ...) used in BEAR markets for SELL setups
-      - Completed DOWN leg -> SUPPLY move (S1, S2, ...) used in BULL markets for BUY setups
+    Tracks active body-to-body directional leg (first open -> last same-color close)
+    plus exact start/end candle timestamps (UTC) for IST reporting in alerts.
+      - Completed UP leg   -> DEMAND move (D1, D2, ...) copied in BEAR markets for SELL
+      - Completed DOWN leg -> SUPPLY move (S1, S2, ...) copied in BULL markets for BUY
     """
     o, c = float(row["open"]), float(row["close"])
     h, l = float(row["high"]), float(row["low"])
@@ -700,8 +740,10 @@ def update_multi_candle_leg(row, leg_state: dict, min_move_body: float, move_seq
             "first_open": o,
             "last_same_close": c,
             "ext_body": b_hi if active_dir == 1 else b_lo,
+            "ext_body_ts": ts_str,
             "ext_wick": h if active_dir == 1 else l,
             "start_ts": ts_str,
+            "end_ts": ts_str,
             "bars": 1,
         })
         return None
@@ -712,8 +754,10 @@ def update_multi_candle_leg(row, leg_state: dict, min_move_body: float, move_seq
     if int(leg_state["active_dir"]) == 1:
         if c > o and c >= float(leg_state["last_same_close"]):
             leg_state["last_same_close"] = c
+            leg_state["end_ts"] = ts_str
         if b_hi >= float(leg_state["ext_body"]):
             leg_state["ext_body"] = b_hi
+            leg_state["ext_body_ts"] = ts_str
         leg_state["ext_wick"] = max(float(leg_state.get("ext_wick", h)), h)
         leg_state["bars"] = int(leg_state.get("bars", 1)) + 1
 
@@ -728,6 +772,9 @@ def update_multi_candle_leg(row, leg_state: dict, min_move_body: float, move_seq
                     "type": "DEMAND",
                     "created_ts": ts_str,
                     "start_ts": str(leg_state.get("start_ts", ts_str)),
+                    "end_ts": str(leg_state.get("end_ts", ts_str)),
+                    "start_price": round(leg_low, 2),
+                    "end_price": round(leg_high, 2),
                     "bars": int(leg_state["bars"]),
                     "height": round(leg_sz, 2),
                     "leg_low": round(leg_low, 2),
@@ -738,20 +785,25 @@ def update_multi_candle_leg(row, leg_state: dict, min_move_body: float, move_seq
                     "touch_alert_ts": "",
                 }
             new_start = float(leg_state["ext_body"])
+            new_start_ts = str(leg_state.get("ext_body_ts", ts_str))
             leg_state.update({
                 "active_dir": -1,
                 "first_open": new_start,
                 "last_same_close": c if c < o else b_lo,
                 "ext_body": b_lo,
+                "ext_body_ts": ts_str,
                 "ext_wick": l,
-                "start_ts": ts_str,
+                "start_ts": new_start_ts,
+                "end_ts": ts_str,
                 "bars": 1,
             })
     else:
         if c < o and c <= float(leg_state["last_same_close"]):
             leg_state["last_same_close"] = c
+            leg_state["end_ts"] = ts_str
         if b_lo <= float(leg_state["ext_body"]):
             leg_state["ext_body"] = b_lo
+            leg_state["ext_body_ts"] = ts_str
         leg_state["ext_wick"] = min(float(leg_state.get("ext_wick", l)), l)
         leg_state["bars"] = int(leg_state.get("bars", 1)) + 1
 
@@ -766,6 +818,9 @@ def update_multi_candle_leg(row, leg_state: dict, min_move_body: float, move_seq
                     "type": "SUPPLY",
                     "created_ts": ts_str,
                     "start_ts": str(leg_state.get("start_ts", ts_str)),
+                    "end_ts": str(leg_state.get("end_ts", ts_str)),
+                    "start_price": round(leg_high, 2),
+                    "end_price": round(leg_low, 2),
                     "bars": int(leg_state["bars"]),
                     "height": round(leg_sz, 2),
                     "leg_high": round(leg_high, 2),
@@ -776,13 +831,16 @@ def update_multi_candle_leg(row, leg_state: dict, min_move_body: float, move_seq
                     "touch_alert_ts": "",
                 }
             new_start = float(leg_state["ext_body"])
+            new_start_ts = str(leg_state.get("ext_body_ts", ts_str))
             leg_state.update({
                 "active_dir": 1,
                 "first_open": new_start,
                 "last_same_close": c if c > o else b_hi,
                 "ext_body": b_hi,
+                "ext_body_ts": ts_str,
                 "ext_wick": h,
-                "start_ts": ts_str,
+                "start_ts": new_start_ts,
+                "end_ts": ts_str,
                 "bars": 1,
             })
 
@@ -809,8 +867,6 @@ def match_copy_zone(
 
     is_buy = (side == "BUY")
     active_dir = int(leg_state["active_dir"])
-    # BUY copies a SUPPLY move onto the active DOWN pullback (-1)
-    # SELL copies a DEMAND move onto the active UP pullback (+1)
     if (is_buy and active_dir != -1) or ((not is_buy) and active_dir != 1):
         return None
 
@@ -866,6 +922,8 @@ def match_copy_zone(
             score = abs(ratio - 1.0)
             if score < best_score:
                 best_score = score
+                start_px = float(m.get("start_price", m.get("leg_high", 0.0) if is_buy else m.get("leg_low", 0.0)))
+                end_px = float(m.get("end_price", m.get("leg_low", 0.0) if is_buy else m.get("leg_high", 0.0)))
                 best = {
                     "move_obj": m,
                     "id": str(m.get("id", "")),
@@ -873,6 +931,10 @@ def match_copy_zone(
                     "side": side,
                     "move_size": round(ref_h, 2),
                     "bars": int(m.get("bars", 1)),
+                    "start_price": round(start_px, 2),
+                    "end_price": round(end_px, 2),
+                    "start_ts": str(m.get("start_ts", "")),
+                    "end_ts": str(m.get("end_ts", "")),
                     "anchor": round(anchor, 2),
                     "anchor_ts": anchor_ts,
                     "bottom": round(z_bot, 2),
@@ -884,7 +946,6 @@ def match_copy_zone(
 
 
 def get_active_copy_preview(tst: dict, trend_lbl: str) -> str:
-    """Short dashboard preview of the next Supply/Demand copy-match target."""
     leg = tst.get("leg_state", {})
     if not leg or "active_dir" not in leg:
         return "--"
@@ -899,12 +960,10 @@ def get_active_copy_preview(tst: dict, trend_lbl: str) -> str:
         moves = [m for m in tst.get("supply_moves", []) if not m.get("used", False)]
         if not moves:
             return "No Supply(S)"
-        # Alerted on this pullback?
         for m in reversed(moves):
             if m.get("touch_alerted", False) and m.get("touch_anchor_ts", "") == anchor_ts:
                 rh = float(m["height"])
                 return f"ON ZONE BUY {m['id']} {anchor - QFL_MAX * rh:.1f}-{anchor - QFL_MIN * rh:.1f}"
-        # Nearest intact Supply projection
         valid = []
         for m in moves:
             rh = float(m["height"])
@@ -942,8 +1001,8 @@ def get_active_copy_preview(tst: dict, trend_lbl: str) -> str:
 
 def check_signal_on_bar(row, prev_row, tst: dict) -> Tuple[Optional[str], Optional[dict]]:
     """
-    BULL trend -> Copy SUPPLY move on DN pullback + Bullish Engulfing -> BUY
-    BEAR trend -> Copy DEMAND move on UP pullback + Bearish Engulfing -> SELL
+    BULL trend -> Supply Copy-Match on DN pullback + (BULL_ENGULF R->G or POSITIVE_ENGULF G->G) -> BUY
+    BEAR trend -> Demand Copy-Match on UP pullback + (BEAR_ENGULF G->R or NEGATIVE_ENGULF R->R) -> SELL
     """
     close = float(row["close"])
     open_ = float(row["open"])
@@ -959,13 +1018,8 @@ def check_signal_on_bar(row, prev_row, tst: dict) -> Tuple[Optional[str], Option
     trend_bear = (close < float(row["ema_30m"])) and (close < float(row["ema_4h"]))
 
     if trend_bull:
-        bull_engulf = (
-            (p_close < p_open)
-            and (close > open_)
-            and (close >= p_open)
-            and (open_ <= p_close)
-        )
-        if not bull_engulf:
+        pat_name, pat_ratio = check_4_engulfing_patterns(p_open, p_close, open_, close, high, low, "BUY")
+        if not pat_name:
             return None, None
         matched = match_copy_zone(
             moves=tst.get("supply_moves", []),
@@ -976,16 +1030,15 @@ def check_signal_on_bar(row, prev_row, tst: dict) -> Tuple[Optional[str], Option
             bar_ts_str=bar_ts_str,
             require_hold=True,
         )
-        return ("BUY", matched) if matched is not None else (None, None)
+        if matched is not None:
+            matched["pattern"] = pat_name
+            matched["pat_ratio"] = pat_ratio
+            return "BUY", matched
+        return None, None
 
     if trend_bear:
-        bear_engulf = (
-            (p_close > p_open)
-            and (close < open_)
-            and (close <= p_open)
-            and (open_ >= p_close)
-        )
-        if not bear_engulf:
+        pat_name, pat_ratio = check_4_engulfing_patterns(p_open, p_close, open_, close, high, low, "SELL")
+        if not pat_name:
             return None, None
         matched = match_copy_zone(
             moves=tst.get("demand_moves", []),
@@ -996,6 +1049,10 @@ def check_signal_on_bar(row, prev_row, tst: dict) -> Tuple[Optional[str], Option
             bar_ts_str=bar_ts_str,
             require_hold=True,
         )
-        return ("SELL", matched) if matched is not None else (None, None)
+        if matched is not None:
+            matched["pattern"] = pat_name
+            matched["pat_ratio"] = pat_ratio
+            return "SELL", matched
+        return None, None
 
     return None, None
