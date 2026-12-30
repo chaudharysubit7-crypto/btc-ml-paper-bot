@@ -49,7 +49,7 @@ PAIRS_CONFIG = {
         "fallback_symbols": ["BTC_USDT", "BTC_USD"],
         "tf_params": {
             "5m": {
-                "min_move_body": 500.0,   # $500+ multi-candle 5m leg
+                "min_move_body": 398.0,   # $398+ (1m $199 ka exact double)
                 "base_sl_pct": 0.0016,
                 "min_sl_pct": 0.0012,
                 "max_sl_pct": 0.0020,
@@ -58,7 +58,7 @@ PAIRS_CONFIG = {
                 "max_delay_min": 20,
             },
             "1m": {
-                "min_move_body": 100.0,   # $100+ multi-candle 1m leg
+                "min_move_body": 199.0,   # $199+ (1m screenshot ke mutabik)
                 "base_sl_pct": 0.0012,
                 "min_sl_pct": 0.0008,
                 "max_sl_pct": 0.0016,
@@ -78,7 +78,7 @@ PAIRS_CONFIG = {
         "yahoo_symbol": "GC=F",
         "tf_params": {
             "5m": {
-                "min_move_body": 5.0,     # $5.00+ multi-candle 5m Gold leg
+                "min_move_body": 8.138,   # $8.138+ (1m $4.069 ka exact double)
                 "base_sl_pct": 0.0010,
                 "min_sl_pct": 0.0007,
                 "max_sl_pct": 0.0015,
@@ -87,7 +87,7 @@ PAIRS_CONFIG = {
                 "max_delay_min": 20,
             },
             "1m": {
-                "min_move_body": 2.0,     # $2.00+ multi-candle 1m Gold leg
+                "min_move_body": 4.069,   # $4.069+ (1m screenshot ke mutabik)
                 "base_sl_pct": 0.0007,
                 "min_sl_pct": 0.0005,
                 "max_sl_pct": 0.0012,
