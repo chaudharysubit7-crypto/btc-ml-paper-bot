@@ -10,8 +10,8 @@
     "BTC/USD": {
       "last_feed": "Coinbase:BTC-USD",
       "is_connected": true,
-      "last_price": 48063.09,
-      "last_trend": "BEAR",
+      "last_price": 48237.63,
+      "last_trend": "MIXED",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
         "5m": {
@@ -48,29 +48,19 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-30 05:00:00",
+          "last_checked_ts": "2026-12-30 05:05:00",
           "leg_state": {
-            "active_dir": 1,
-            "first_open": 47845.51,
-            "last_same_close": 48056.95,
-            "ext_body": 48056.95,
-            "start_ts": "2026-12-30 05:00:00",
+            "active_dir": -1,
+            "first_open": 48279.88,
+            "last_same_close": 48056.14,
+            "ext_body": 48056.14,
+            "start_ts": "2026-12-30 05:05:00",
             "bars": 1
           }
         },
         "1m": {
           "sl_pct": 0.0011,
           "active_zones": [
-            {
-              "created_ts": "2026-12-30 04:08:00",
-              "start_ts": "2026-12-30 04:05:00",
-              "bars": 4,
-              "type": "BULLISH",
-              "bottom": 47671.14,
-              "top": 47682.44,
-              "move_size": 102.7,
-              "used": false
-            },
             {
               "created_ts": "2026-12-30 04:26:00",
               "start_ts": "2026-12-30 04:11:00",
@@ -90,16 +80,26 @@
               "top": 47894.96,
               "move_size": 164.45,
               "used": false
+            },
+            {
+              "created_ts": "2026-12-30 05:06:00",
+              "start_ts": "2026-12-30 05:01:00",
+              "bars": 6,
+              "type": "BEARISH",
+              "top": 48120.7,
+              "bottom": 48093.93,
+              "move_size": 243.34,
+              "used": false
             }
           ],
-          "last_checked_ts": "2026-12-30 05:05:00",
+          "last_checked_ts": "2026-12-30 05:10:00",
           "leg_state": {
             "active_dir": 1,
-            "first_open": 47877.36,
-            "last_same_close": 48057.97,
-            "ext_body": 48057.97,
-            "start_ts": "2026-12-30 05:01:00",
-            "bars": 5
+            "first_open": 48030.03,
+            "last_same_close": 48298.7,
+            "ext_body": 48298.7,
+            "start_ts": "2026-12-30 05:07:00",
+            "bars": 4
           }
         }
       }
@@ -107,7 +107,7 @@
     "XAU/USD": {
       "last_feed": "TradingView:OANDA:XAUUSD",
       "is_connected": true,
-      "last_price": 3561.91,
+      "last_price": 3563.82,
       "last_trend": "MIXED",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
@@ -145,14 +145,14 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-30 05:00:00",
+          "last_checked_ts": "2026-12-30 05:05:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 3547.88,
-            "last_same_close": 3557.955,
-            "ext_body": 3557.955,
+            "last_same_close": 3561.6,
+            "ext_body": 3561.6,
             "start_ts": "2026-12-30 04:45:00",
-            "bars": 4
+            "bars": 5
           }
         },
         "1m": {
@@ -189,14 +189,14 @@
               "used": false
             }
           ],
-          "last_checked_ts": "2026-12-30 05:08:00",
+          "last_checked_ts": "2026-12-30 05:13:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 3558.45,
-            "last_same_close": 3563.155,
-            "ext_body": 3563.27,
+            "last_same_close": 3564.355,
+            "ext_body": 3564.355,
             "start_ts": "2026-12-30 05:07:00",
-            "bars": 2
+            "bars": 7
           }
         }
       }
