@@ -1,9 +1,9 @@
 {
-  "capital": 210.0,
+  "capital": 205.0,
   "daily_pnl": {
     "2026-12-29": 10.0,
     "2026-12-30": 5.0,
-    "2026-12-31": -5.0
+    "2026-12-31": -10.0
   },
   "last_report_date": "2026-12-31",
   "capital_alert_sent": false,
@@ -11,23 +11,23 @@
     "BTC/USD": {
       "last_feed": "Coinbase:BTC-USD",
       "is_connected": true,
-      "last_price": 50256.87,
+      "last_price": 50051.92,
       "last_trend": "MIXED",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
         "5m": {
           "sl_pct": 0.002,
-          "last_checked_ts": "2026-12-31 15:30:00",
+          "last_checked_ts": "2026-12-31 15:35:00",
           "leg_state": {
             "active_dir": -1,
             "first_open": 50816.83,
-            "last_same_close": 50258.6,
-            "ext_body": 50258.6,
-            "ext_body_ts": "2026-12-31 15:30:00",
-            "ext_wick": 50204.66,
+            "last_same_close": 50158.86,
+            "ext_body": 50158.86,
+            "ext_body_ts": "2026-12-31 15:35:00",
+            "ext_wick": 50084.52,
             "start_ts": "2026-12-31 14:50:00",
-            "end_ts": "2026-12-31 15:30:00",
-            "bars": 6
+            "end_ts": "2026-12-31 15:35:00",
+            "bars": 7
           },
           "supply_moves": [
             {
@@ -142,17 +142,17 @@
         },
         "1m": {
           "sl_pct": 0.0008,
-          "last_checked_ts": "2026-12-31 15:37:00",
+          "last_checked_ts": "2026-12-31 15:41:00",
           "leg_state": {
             "active_dir": -1,
             "first_open": 50477.71,
-            "last_same_close": 50161.08,
-            "ext_body": 50161.08,
-            "ext_body_ts": "2026-12-31 15:37:00",
-            "ext_wick": 50153.85,
+            "last_same_close": 50062.62,
+            "ext_body": 50062.62,
+            "ext_body_ts": "2026-12-31 15:41:00",
+            "ext_wick": 50056.04,
             "start_ts": "2026-12-31 15:28:00",
-            "end_ts": "2026-12-31 15:37:00",
-            "bars": 7
+            "end_ts": "2026-12-31 15:41:00",
+            "bars": 11
           },
           "supply_moves": [
             {
@@ -270,23 +270,23 @@
     "XAU/USD": {
       "last_feed": "TradingView:OANDA:XAUUSD",
       "is_connected": true,
-      "last_price": 3577.66,
+      "last_price": 3578.26,
       "last_trend": "BULL",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
         "5m": {
           "sl_pct": 0.0012,
-          "last_checked_ts": "2026-12-31 15:30:00",
+          "last_checked_ts": "2026-12-31 15:35:00",
           "leg_state": {
             "active_dir": -1,
             "first_open": 3591.19,
-            "last_same_close": 3578.81,
-            "ext_body": 3578.81,
-            "ext_body_ts": "2026-12-31 15:30:00",
-            "ext_wick": 3578.47,
+            "last_same_close": 3578.725,
+            "ext_body": 3578.725,
+            "ext_body_ts": "2026-12-31 15:35:00",
+            "ext_wick": 3575.2,
             "start_ts": "2026-12-31 15:05:00",
-            "end_ts": "2026-12-31 15:30:00",
-            "bars": 5
+            "end_ts": "2026-12-31 15:35:00",
+            "bars": 6
           },
           "supply_moves": [
             {
@@ -401,7 +401,7 @@
         },
         "1m": {
           "sl_pct": 0.0005,
-          "last_checked_ts": "2026-12-31 15:38:00",
+          "last_checked_ts": "2026-12-31 15:43:00",
           "leg_state": {
             "active_dir": -1,
             "first_open": 3585.885,
@@ -411,7 +411,7 @@
             "ext_wick": 3575.2,
             "start_ts": "2026-12-31 15:28:00",
             "end_ts": "2026-12-31 15:37:00",
-            "bars": 7
+            "bars": 12
           },
           "supply_moves": [
             {
@@ -443,7 +443,7 @@
               "height": 10.88,
               "leg_high": 3592.62,
               "leg_low": 3581.74,
-              "used": false,
+              "used": true,
               "touch_alerted": true,
               "touch_anchor_ts": "2026-12-31 15:28:00",
               "touch_alert_ts": "2026-12-31 15:37:42"
