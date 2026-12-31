@@ -11,13 +11,13 @@
     "BTC/USD": {
       "last_feed": "Coinbase:BTC-USD",
       "is_connected": true,
-      "last_price": 49252.64,
+      "last_price": 49233.38,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
         "5m": {
           "sl_pct": 0.002,
-          "last_checked_ts": "2026-12-31 19:50:00",
+          "last_checked_ts": "2026-12-31 19:55:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 48996.66,
@@ -27,7 +27,7 @@
             "ext_wick": 49340.1,
             "start_ts": "2026-12-31 17:55:00",
             "end_ts": "2026-12-31 19:35:00",
-            "bars": 10
+            "bars": 11
           },
           "supply_moves": [
             {
@@ -142,7 +142,7 @@
         },
         "1m": {
           "sl_pct": 0.0009,
-          "last_checked_ts": "2026-12-31 19:56:00",
+          "last_checked_ts": "2026-12-31 20:01:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 49231.77,
@@ -152,7 +152,7 @@
             "ext_wick": 49299.34,
             "start_ts": "2026-12-31 19:45:00",
             "end_ts": "2026-12-31 19:55:00",
-            "bars": 9
+            "bars": 14
           },
           "supply_moves": [
             {
@@ -270,13 +270,13 @@
     "XAU/USD": {
       "last_feed": "TradingView:OANDA:XAUUSD",
       "is_connected": true,
-      "last_price": 3576.73,
+      "last_price": 3575.56,
       "last_trend": "BULL",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
         "5m": {
           "sl_pct": 0.0012,
-          "last_checked_ts": "2026-12-31 19:50:00",
+          "last_checked_ts": "2026-12-31 19:55:00",
           "leg_state": {
             "active_dir": -1,
             "first_open": 3580.55,
@@ -286,7 +286,7 @@
             "ext_wick": 3574.19,
             "start_ts": "2026-12-31 19:10:00",
             "end_ts": "2026-12-31 19:45:00",
-            "bars": 3
+            "bars": 4
           },
           "supply_moves": [
             {
@@ -401,17 +401,17 @@
         },
         "1m": {
           "sl_pct": 0.0005,
-          "last_checked_ts": "2026-12-31 19:58:00",
+          "last_checked_ts": "2026-12-31 20:03:00",
           "leg_state": {
             "active_dir": 1,
-            "first_open": 3574.455,
-            "last_same_close": 3577.39,
-            "ext_body": 3577.4,
-            "ext_body_ts": "2026-12-31 19:56:00",
-            "ext_wick": 3578.175,
-            "start_ts": "2026-12-31 19:50:00",
-            "end_ts": "2026-12-31 19:55:00",
-            "bars": 6
+            "first_open": 3576.185,
+            "last_same_close": 3578.335,
+            "ext_body": 3578.335,
+            "ext_body_ts": "2026-12-31 20:01:00",
+            "ext_wick": 3578.93,
+            "start_ts": "2026-12-31 20:00:00",
+            "end_ts": "2026-12-31 20:01:00",
+            "bars": 3
           },
           "supply_moves": [
             {
