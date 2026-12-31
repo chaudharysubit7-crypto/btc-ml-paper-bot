@@ -12,13 +12,13 @@
     "BTC/USD": {
       "last_feed": "Coinbase:BTC-USD",
       "is_connected": true,
-      "last_price": 49376.75,
+      "last_price": 49369.31,
       "last_trend": "MIXED",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
         "5m": {
           "sl_pct": 0.002,
-          "last_checked_ts": "2026-12-31 21:50:00",
+          "last_checked_ts": "2026-12-31 21:55:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 49241.12,
@@ -28,7 +28,7 @@
             "ext_wick": 49406.18,
             "start_ts": "2026-12-31 21:20:00",
             "end_ts": "2026-12-31 21:40:00",
-            "bars": 6
+            "bars": 7
           },
           "supply_moves": [
             {
@@ -143,7 +143,7 @@
         },
         "1m": {
           "sl_pct": 0.0009,
-          "last_checked_ts": "2026-12-31 21:56:00",
+          "last_checked_ts": "2026-12-31 22:01:00",
           "leg_state": {
             "active_dir": -1,
             "first_open": 49393.86,
@@ -153,7 +153,7 @@
             "ext_wick": 49330.17,
             "start_ts": "2026-12-31 21:43:00",
             "end_ts": "2026-12-31 21:53:00",
-            "bars": 4
+            "bars": 9
           },
           "supply_moves": [
             {
@@ -277,7 +277,7 @@
       "timeframes": {
         "5m": {
           "sl_pct": 0.0012,
-          "last_checked_ts": "2026-12-31 21:50:00",
+          "last_checked_ts": "2026-12-31 21:55:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 3571.415,
@@ -287,7 +287,7 @@
             "ext_wick": 3581.095,
             "start_ts": "2026-12-31 20:55:00",
             "end_ts": "2026-12-31 21:50:00",
-            "bars": 9
+            "bars": 10
           },
           "supply_moves": [
             {
@@ -402,7 +402,7 @@
         },
         "1m": {
           "sl_pct": 0.0005,
-          "last_checked_ts": "2026-12-31 21:58:00",
+          "last_checked_ts": "2026-12-31 21:59:00",
           "leg_state": {
             "active_dir": -1,
             "first_open": 3580.065,
@@ -412,7 +412,7 @@
             "ext_wick": 3576.56,
             "start_ts": "2026-12-31 21:49:00",
             "end_ts": "2026-12-31 21:57:00",
-            "bars": 9
+            "bars": 10
           },
           "supply_moves": [
             {
