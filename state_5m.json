@@ -11,13 +11,13 @@
     "BTC/USD": {
       "last_feed": "Coinbase:BTC-USD",
       "is_connected": true,
-      "last_price": 51317.95,
+      "last_price": 51255.76,
       "last_trend": "BULL",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
         "5m": {
           "sl_pct": 0.0018,
-          "last_checked_ts": "2026-12-31 04:50:00",
+          "last_checked_ts": "2026-12-31 04:55:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 51050.96,
@@ -27,7 +27,7 @@
             "ext_wick": 51383.33,
             "start_ts": "2026-12-31 04:30:00",
             "end_ts": "2026-12-31 04:50:00",
-            "bars": 2
+            "bars": 3
           },
           "supply_moves": [
             {
@@ -142,17 +142,17 @@
         },
         "1m": {
           "sl_pct": 0.0008,
-          "last_checked_ts": "2026-12-31 04:55:00",
+          "last_checked_ts": "2026-12-31 05:00:00",
           "leg_state": {
-            "active_dir": 1,
-            "first_open": 51299.39,
-            "last_same_close": 51361.8,
-            "ext_body": 51361.8,
-            "ext_body_ts": "2026-12-31 04:54:00",
-            "ext_wick": 51380.6,
-            "start_ts": "2026-12-31 04:53:00",
-            "end_ts": "2026-12-31 04:54:00",
-            "bars": 2
+            "active_dir": -1,
+            "first_open": 51361.8,
+            "last_same_close": 51264.81,
+            "ext_body": 51264.81,
+            "ext_body_ts": "2026-12-31 05:00:00",
+            "ext_wick": 51261.99,
+            "start_ts": "2026-12-31 04:54:00",
+            "end_ts": "2026-12-31 05:00:00",
+            "bars": 5
           },
           "supply_moves": [
             {
@@ -270,13 +270,13 @@
     "XAU/USD": {
       "last_feed": "TradingView:OANDA:XAUUSD",
       "is_connected": true,
-      "last_price": 3577.28,
+      "last_price": 3576.26,
       "last_trend": "BULL",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
         "5m": {
           "sl_pct": 0.0012,
-          "last_checked_ts": "2026-12-31 04:50:00",
+          "last_checked_ts": "2026-12-31 04:55:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 3551.15,
@@ -286,7 +286,7 @@
             "ext_wick": 3579.56,
             "start_ts": "2026-12-31 02:50:00",
             "end_ts": "2026-12-31 04:50:00",
-            "bars": 24
+            "bars": 25
           },
           "supply_moves": [
             {
@@ -401,17 +401,17 @@
         },
         "1m": {
           "sl_pct": 0.0007,
-          "last_checked_ts": "2026-12-31 04:58:00",
+          "last_checked_ts": "2026-12-31 05:03:00",
           "leg_state": {
-            "active_dir": 1,
-            "first_open": 3573.115,
-            "last_same_close": 3577.675,
-            "ext_body": 3577.675,
-            "ext_body_ts": "2026-12-31 04:54:00",
-            "ext_wick": 3578.005,
-            "start_ts": "2026-12-31 04:40:00",
-            "end_ts": "2026-12-31 04:54:00",
-            "bars": 14
+            "active_dir": -1,
+            "first_open": 3578.38,
+            "last_same_close": 3575.355,
+            "ext_body": 3575.355,
+            "ext_body_ts": "2026-12-31 05:02:00",
+            "ext_wick": 3575.195,
+            "start_ts": "2026-12-31 05:00:00",
+            "end_ts": "2026-12-31 05:02:00",
+            "bars": 2
           },
           "supply_moves": [
             {
@@ -468,23 +468,6 @@
           ],
           "demand_moves": [
             {
-              "id": "D41",
-              "type": "DEMAND",
-              "created_ts": "2026-12-31 03:58:00",
-              "start_ts": "2026-12-31 03:53:00",
-              "end_ts": "2026-12-31 03:55:00",
-              "start_price": 3567.05,
-              "end_price": 3571.34,
-              "bars": 5,
-              "height": 4.29,
-              "leg_low": 3567.05,
-              "leg_high": 3571.34,
-              "used": false,
-              "touch_alerted": false,
-              "touch_anchor_ts": "",
-              "touch_alert_ts": ""
-            },
-            {
               "id": "D42",
               "type": "DEMAND",
               "created_ts": "2026-12-31 04:15:00",
@@ -517,11 +500,28 @@
               "touch_alerted": false,
               "touch_anchor_ts": "",
               "touch_alert_ts": ""
+            },
+            {
+              "id": "D44",
+              "type": "DEMAND",
+              "created_ts": "2026-12-31 05:02:00",
+              "start_ts": "2026-12-31 04:40:00",
+              "end_ts": "2026-12-31 05:00:00",
+              "start_price": 3573.11,
+              "end_price": 3578.38,
+              "bars": 18,
+              "height": 5.27,
+              "leg_low": 3573.11,
+              "leg_high": 3578.38,
+              "used": false,
+              "touch_alerted": false,
+              "touch_anchor_ts": "",
+              "touch_alert_ts": ""
             }
           ],
           "move_seq": {
             "S": 50,
-            "D": 43
+            "D": 44
           }
         }
       }
