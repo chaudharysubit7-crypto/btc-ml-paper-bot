@@ -11,7 +11,7 @@
     "BTC/USD": {
       "last_feed": "Coinbase:BTC-USD",
       "is_connected": true,
-      "last_price": 49036.27,
+      "last_price": 49039.48,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
@@ -142,7 +142,7 @@
         },
         "1m": {
           "sl_pct": 0.0009,
-          "last_checked_ts": "2026-12-31 18:45:00",
+          "last_checked_ts": "2026-12-31 18:47:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 49003.04,
@@ -152,7 +152,7 @@
             "ext_wick": 49085.16,
             "start_ts": "2026-12-31 18:36:00",
             "end_ts": "2026-12-31 18:40:00",
-            "bars": 6
+            "bars": 11
           },
           "supply_moves": [
             {
@@ -270,7 +270,7 @@
     "XAU/USD": {
       "last_feed": "TradingView:OANDA:XAUUSD",
       "is_connected": true,
-      "last_price": 3578.79,
+      "last_price": 3575.41,
       "last_trend": "BULL",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
@@ -338,7 +338,7 @@
               "used": false,
               "touch_alerted": true,
               "touch_anchor_ts": "2026-12-31 18:35:00",
-              "touch_alert_ts": "2026-12-31 18:45:13"
+              "touch_alert_ts": "2026-12-31 18:46:40"
             }
           ],
           "demand_moves": [
@@ -401,17 +401,17 @@
         },
         "1m": {
           "sl_pct": 0.0005,
-          "last_checked_ts": "2026-12-31 18:45:00",
+          "last_checked_ts": "2026-12-31 18:48:00",
           "leg_state": {
             "active_dir": -1,
             "first_open": 3585.725,
-            "last_same_close": 3577.58,
-            "ext_body": 3577.58,
-            "ext_body_ts": "2026-12-31 18:45:00",
-            "ext_wick": 3576.83,
+            "last_same_close": 3575.39,
+            "ext_body": 3575.39,
+            "ext_body_ts": "2026-12-31 18:48:00",
+            "ext_wick": 3575.305,
             "start_ts": "2026-12-31 18:40:00",
-            "end_ts": "2026-12-31 18:45:00",
-            "bars": 5
+            "end_ts": "2026-12-31 18:48:00",
+            "bars": 8
           },
           "supply_moves": [
             {
