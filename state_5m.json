@@ -12,13 +12,13 @@
     "BTC/USD": {
       "last_feed": "Coinbase:BTC-USD",
       "is_connected": true,
-      "last_price": 49099.53,
+      "last_price": 49071.41,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
         "5m": {
           "sl_pct": 0.002,
-          "last_checked_ts": "2027-01-01 05:35:00",
+          "last_checked_ts": "2027-01-01 05:40:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 49045.62,
@@ -28,7 +28,7 @@
             "ext_wick": 49158.08,
             "start_ts": "2027-01-01 04:45:00",
             "end_ts": "2027-01-01 05:10:00",
-            "bars": 6
+            "bars": 7
           },
           "supply_moves": [
             {
@@ -143,17 +143,17 @@
         },
         "1m": {
           "sl_pct": 0.0009,
-          "last_checked_ts": "2027-01-01 05:41:00",
+          "last_checked_ts": "2027-01-01 05:48:00",
           "leg_state": {
             "active_dir": -1,
-            "first_open": 49145.21,
-            "last_same_close": 49064.83,
-            "ext_body": 49064.82,
-            "ext_body_ts": "2027-01-01 05:23:00",
-            "ext_wick": 49060.21,
-            "start_ts": "2027-01-01 05:11:00",
-            "end_ts": "2027-01-01 05:22:00",
-            "bars": 25
+            "first_open": 49115.61,
+            "last_same_close": 49064.62,
+            "ext_body": 49064.62,
+            "ext_body_ts": "2027-01-01 05:44:00",
+            "ext_wick": 49057.58,
+            "start_ts": "2027-01-01 05:43:00",
+            "end_ts": "2027-01-01 05:44:00",
+            "bars": 5
           },
           "supply_moves": [
             {
