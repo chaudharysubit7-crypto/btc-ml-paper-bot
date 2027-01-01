@@ -20,15 +20,15 @@
           "sl_pct": 0.0018,
           "last_checked_ts": "2027-01-01 21:05:00",
           "leg_state": {
-            "active_dir": 1,
-            "first_open": 48657.61,
-            "last_same_close": 48801.33,
-            "ext_body": 48801.33,
-            "ext_body_ts": "2027-01-01 21:00:00",
-            "ext_wick": 48801.33,
-            "start_ts": "2027-01-01 20:55:00",
-            "end_ts": "2027-01-01 21:00:00",
-            "bars": 2
+            "active_dir": -1,
+            "first_open": 48801.33,
+            "last_same_close": 48323.18,
+            "ext_body": 48323.18,
+            "ext_body_ts": "2027-01-01 21:05:00",
+            "ext_wick": 48314.46,
+            "start_ts": "2027-01-01 21:00:00",
+            "end_ts": "2027-01-01 21:05:00",
+            "bars": 1
           },
           "supply_moves": [
             {
@@ -143,36 +143,19 @@
         },
         "1m": {
           "sl_pct": 0.0008,
-          "last_checked_ts": "2027-01-01 21:08:00",
+          "last_checked_ts": "2027-01-01 21:13:00",
           "leg_state": {
-            "active_dir": -1,
-            "first_open": 48730.67,
-            "last_same_close": 48373.21,
-            "ext_body": 48373.21,
-            "ext_body_ts": "2027-01-01 21:08:00",
-            "ext_wick": 48353.55,
-            "start_ts": "2027-01-01 21:07:00",
-            "end_ts": "2027-01-01 21:08:00",
+            "active_dir": 1,
+            "first_open": 48321.57,
+            "last_same_close": 48414.37,
+            "ext_body": 48414.37,
+            "ext_body_ts": "2027-01-01 21:13:00",
+            "ext_wick": 48416.55,
+            "start_ts": "2027-01-01 21:13:00",
+            "end_ts": "2027-01-01 21:13:00",
             "bars": 1
           },
           "supply_moves": [
-            {
-              "id": "S50",
-              "type": "SUPPLY",
-              "created_ts": "2027-01-01 18:21:00",
-              "start_ts": "2027-01-01 17:54:00",
-              "end_ts": "2027-01-01 18:20:00",
-              "start_price": 49194.94,
-              "end_price": 48958.41,
-              "bars": 27,
-              "height": 236.53,
-              "leg_high": 49194.94,
-              "leg_low": 48958.41,
-              "used": false,
-              "touch_alerted": false,
-              "touch_anchor_ts": "",
-              "touch_alert_ts": ""
-            },
             {
               "id": "S51",
               "type": "SUPPLY",
@@ -202,6 +185,25 @@
               "height": 396.33,
               "leg_high": 48801.34,
               "leg_low": 48405.01,
+              "used": false,
+              "touch_alerted": false,
+              "touch_anchor_ts": "",
+              "touch_alert_ts": ""
+            }
+          ],
+          "demand_moves": [
+            {
+              "id": "S53",
+              "type": "SUPPLY",
+              "created_ts": "2027-01-01 21:13:00",
+              "start_ts": "2027-01-01 21:07:00",
+              "end_ts": "2027-01-01 21:12:00",
+              "start_price": 48730.67,
+              "end_price": 48321.57,
+              "bars": 6,
+              "height": 409.1,
+              "leg_high": 48730.67,
+              "leg_low": 48321.57,
               "used": false,
               "touch_alerted": false,
               "touch_anchor_ts": "",
@@ -262,7 +264,7 @@
             }
           ],
           "move_seq": {
-            "S": 52,
+            "S": 53,
             "D": 50
           }
         }
