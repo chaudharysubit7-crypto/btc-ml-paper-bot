@@ -12,23 +12,23 @@
     "BTC/USD": {
       "last_feed": "Coinbase:BTC-USD",
       "is_connected": true,
-      "last_price": 48888.05,
+      "last_price": 48881.68,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
         "5m": {
           "sl_pct": 0.002,
-          "last_checked_ts": "2027-01-01 15:25:00",
+          "last_checked_ts": "2027-01-01 15:30:00",
           "leg_state": {
-            "active_dir": 1,
-            "first_open": 48735.94,
-            "last_same_close": 49047.02,
-            "ext_body": 49047.02,
-            "ext_body_ts": "2027-01-01 15:15:00",
-            "ext_wick": 49130.4,
-            "start_ts": "2027-01-01 14:30:00",
-            "end_ts": "2027-01-01 15:15:00",
-            "bars": 10
+            "active_dir": -1,
+            "first_open": 49047.02,
+            "last_same_close": 48862.08,
+            "ext_body": 48862.08,
+            "ext_body_ts": "2027-01-01 15:30:00",
+            "ext_wick": 48861.1,
+            "start_ts": "2027-01-01 15:15:00",
+            "end_ts": "2027-01-01 15:30:00",
+            "bars": 1
           },
           "supply_moves": [
             {
@@ -143,17 +143,17 @@
         },
         "1m": {
           "sl_pct": 0.0008,
-          "last_checked_ts": "2027-01-01 15:31:00",
+          "last_checked_ts": "2027-01-01 15:36:00",
           "leg_state": {
-            "active_dir": 1,
-            "first_open": 48862.08,
-            "last_same_close": 48931.84,
-            "ext_body": 48931.84,
-            "ext_body_ts": "2027-01-01 15:31:00",
-            "ext_wick": 48933.04,
-            "start_ts": "2027-01-01 15:30:00",
-            "end_ts": "2027-01-01 15:31:00",
-            "bars": 1
+            "active_dir": -1,
+            "first_open": 48931.84,
+            "last_same_close": 48848.01,
+            "ext_body": 48848.01,
+            "ext_body_ts": "2027-01-01 15:34:00",
+            "ext_wick": 48809.72,
+            "start_ts": "2027-01-01 15:31:00",
+            "end_ts": "2027-01-01 15:33:00",
+            "bars": 4
           },
           "supply_moves": [
             {
