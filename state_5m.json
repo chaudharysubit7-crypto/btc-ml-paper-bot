@@ -13,13 +13,13 @@
     "BTC/USD": {
       "last_feed": "Coinbase:BTC-USD",
       "is_connected": true,
-      "last_price": 47269.3,
+      "last_price": 47329.14,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
         "5m": {
           "sl_pct": 0.0018,
-          "last_checked_ts": "2027-01-01 23:40:00",
+          "last_checked_ts": "2027-01-01 23:45:00",
           "leg_state": {
             "active_dir": -1,
             "first_open": 47868.33,
@@ -29,7 +29,7 @@
             "ext_wick": 47001.6,
             "start_ts": "2027-01-01 22:25:00",
             "end_ts": "2027-01-01 23:15:00",
-            "bars": 13
+            "bars": 14
           },
           "supply_moves": [
             {
@@ -144,17 +144,17 @@
         },
         "1m": {
           "sl_pct": 0.0008,
-          "last_checked_ts": "2027-01-01 23:46:00",
+          "last_checked_ts": "2027-01-01 23:53:00",
           "leg_state": {
             "active_dir": 1,
-            "first_open": 47054.42,
-            "last_same_close": 47277.31,
-            "ext_body": 47277.33,
-            "ext_body_ts": "2027-01-01 23:45:00",
-            "ext_wick": 47282.48,
-            "start_ts": "2027-01-01 23:31:00",
-            "end_ts": "2027-01-01 23:44:00",
-            "bars": 12
+            "first_open": 47262.65,
+            "last_same_close": 47361.13,
+            "ext_body": 47361.13,
+            "ext_body_ts": "2027-01-01 23:50:00",
+            "ext_wick": 47368.23,
+            "start_ts": "2027-01-01 23:49:00",
+            "end_ts": "2027-01-01 23:50:00",
+            "bars": 4
           },
           "supply_moves": [
             {
@@ -211,23 +211,6 @@
           ],
           "demand_moves": [
             {
-              "id": "D56",
-              "type": "DEMAND",
-              "created_ts": "2027-01-01 22:43:00",
-              "start_ts": "2027-01-01 22:42:00",
-              "end_ts": "2027-01-01 22:42:00",
-              "start_price": 47263.4,
-              "end_price": 47681.48,
-              "bars": 2,
-              "height": 418.08,
-              "leg_low": 47263.4,
-              "leg_high": 47681.48,
-              "used": false,
-              "touch_alerted": false,
-              "touch_anchor_ts": "",
-              "touch_alert_ts": ""
-            },
-            {
               "id": "D57",
               "type": "DEMAND",
               "created_ts": "2027-01-01 22:58:00",
@@ -260,11 +243,28 @@
               "touch_alerted": false,
               "touch_anchor_ts": "",
               "touch_alert_ts": ""
+            },
+            {
+              "id": "D59",
+              "type": "DEMAND",
+              "created_ts": "2027-01-01 23:49:00",
+              "start_ts": "2027-01-01 23:31:00",
+              "end_ts": "2027-01-01 23:49:00",
+              "start_price": 47054.42,
+              "end_price": 47361.13,
+              "bars": 15,
+              "height": 306.71,
+              "leg_low": 47054.42,
+              "leg_high": 47361.13,
+              "used": false,
+              "touch_alerted": false,
+              "touch_anchor_ts": "",
+              "touch_alert_ts": ""
             }
           ],
           "move_seq": {
             "S": 63,
-            "D": 58
+            "D": 59
           }
         }
       }
