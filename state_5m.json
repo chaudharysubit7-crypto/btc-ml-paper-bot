@@ -12,7 +12,7 @@
     "BTC/USD": {
       "last_feed": "Coinbase:BTC-USD",
       "is_connected": true,
-      "last_price": 49508.29,
+      "last_price": 49469.07,
       "last_trend": "BULL",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
@@ -143,17 +143,17 @@
         },
         "1m": {
           "sl_pct": 0.0008,
-          "last_checked_ts": "2027-01-01 13:51:00",
+          "last_checked_ts": "2027-01-01 13:58:00",
           "leg_state": {
-            "active_dir": 1,
-            "first_open": 49210.69,
-            "last_same_close": 49536.41,
-            "ext_body": 49536.41,
-            "ext_body_ts": "2027-01-01 13:46:00",
-            "ext_wick": 49543.87,
-            "start_ts": "2027-01-01 12:48:00",
-            "end_ts": "2027-01-01 13:48:00",
-            "bars": 61
+            "active_dir": -1,
+            "first_open": 49536.41,
+            "last_same_close": 49470.03,
+            "ext_body": 49470.03,
+            "ext_body_ts": "2027-01-01 13:57:00",
+            "ext_wick": 49460.29,
+            "start_ts": "2027-01-01 13:46:00",
+            "end_ts": "2027-01-01 13:56:00",
+            "bars": 7
           },
           "supply_moves": [
             {
@@ -210,23 +210,6 @@
           ],
           "demand_moves": [
             {
-              "id": "D42",
-              "type": "DEMAND",
-              "created_ts": "2026-12-31 17:30:00",
-              "start_ts": "2026-12-31 17:06:00",
-              "end_ts": "2026-12-31 17:26:00",
-              "start_price": 48979.15,
-              "end_price": 49201.79,
-              "bars": 16,
-              "height": 222.64,
-              "leg_low": 48979.15,
-              "leg_high": 49201.79,
-              "used": false,
-              "touch_alerted": false,
-              "touch_anchor_ts": "",
-              "touch_alert_ts": ""
-            },
-            {
               "id": "D43",
               "type": "DEMAND",
               "created_ts": "2026-12-31 21:20:00",
@@ -259,11 +242,28 @@
               "touch_alerted": false,
               "touch_anchor_ts": "",
               "touch_alert_ts": ""
+            },
+            {
+              "id": "D45",
+              "type": "DEMAND",
+              "created_ts": "2027-01-01 13:52:00",
+              "start_ts": "2027-01-01 12:48:00",
+              "end_ts": "2027-01-01 13:46:00",
+              "start_price": 49210.69,
+              "end_price": 49536.41,
+              "bars": 62,
+              "height": 325.72,
+              "leg_low": 49210.69,
+              "leg_high": 49536.41,
+              "used": false,
+              "touch_alerted": false,
+              "touch_anchor_ts": "",
+              "touch_alert_ts": ""
             }
           ],
           "move_seq": {
             "S": 46,
-            "D": 44
+            "D": 45
           }
         }
       }
