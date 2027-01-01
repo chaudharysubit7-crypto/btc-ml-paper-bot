@@ -18,7 +18,7 @@
       "timeframes": {
         "5m": {
           "sl_pct": 0.002,
-          "last_checked_ts": "2027-01-01 13:45:00",
+          "last_checked_ts": "2027-01-01 13:50:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 49246.26,
@@ -28,7 +28,7 @@
             "ext_wick": 49543.87,
             "start_ts": "2027-01-01 12:50:00",
             "end_ts": "2027-01-01 13:45:00",
-            "bars": 10
+            "bars": 11
           },
           "supply_moves": [
             {
@@ -152,7 +152,7 @@
             "ext_body_ts": "2027-01-01 13:46:00",
             "ext_wick": 49543.87,
             "start_ts": "2027-01-01 12:48:00",
-            "end_ts": "2027-01-01 13:46:00",
+            "end_ts": "2027-01-01 13:48:00",
             "bars": 61
           },
           "supply_moves": [
