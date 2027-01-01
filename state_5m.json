@@ -13,42 +13,25 @@
     "BTC/USD": {
       "last_feed": "Coinbase:BTC-USD",
       "is_connected": true,
-      "last_price": 47905.99,
+      "last_price": 47838.87,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
         "5m": {
           "sl_pct": 0.0018,
-          "last_checked_ts": "2027-01-01 22:15:00",
+          "last_checked_ts": "2027-01-01 22:20:00",
           "leg_state": {
-            "active_dir": -1,
-            "first_open": 48032.69,
-            "last_same_close": 47566.4,
-            "ext_body": 47550.31,
-            "ext_body_ts": "2027-01-01 21:50:00",
-            "ext_wick": 47400.0,
-            "start_ts": "2027-01-01 21:35:00",
-            "end_ts": "2027-01-01 21:40:00",
-            "bars": 8
+            "active_dir": 1,
+            "first_open": 47550.31,
+            "last_same_close": 47867.64,
+            "ext_body": 47867.64,
+            "ext_body_ts": "2027-01-01 22:20:00",
+            "ext_wick": 47909.08,
+            "start_ts": "2027-01-01 21:50:00",
+            "end_ts": "2027-01-01 22:20:00",
+            "bars": 1
           },
           "supply_moves": [
-            {
-              "id": "S18",
-              "type": "SUPPLY",
-              "created_ts": "2027-01-01 14:40:00",
-              "start_ts": "2027-01-01 14:25:00",
-              "end_ts": "2027-01-01 14:30:00",
-              "start_price": 49253.8,
-              "end_price": 48735.94,
-              "bars": 3,
-              "height": 517.86,
-              "leg_high": 49253.8,
-              "leg_low": 48735.94,
-              "used": false,
-              "touch_alerted": false,
-              "touch_anchor_ts": "",
-              "touch_alert_ts": ""
-            },
             {
               "id": "S19",
               "type": "SUPPLY",
@@ -78,6 +61,23 @@
               "height": 464.11,
               "leg_high": 48370.18,
               "leg_low": 47906.07,
+              "used": false,
+              "touch_alerted": false,
+              "touch_anchor_ts": "",
+              "touch_alert_ts": ""
+            },
+            {
+              "id": "S21",
+              "type": "SUPPLY",
+              "created_ts": "2027-01-01 22:20:00",
+              "start_ts": "2027-01-01 21:35:00",
+              "end_ts": "2027-01-01 21:40:00",
+              "start_price": 48032.69,
+              "end_price": 47566.4,
+              "bars": 9,
+              "height": 466.29,
+              "leg_high": 48032.69,
+              "leg_low": 47566.4,
               "used": false,
               "touch_alerted": false,
               "touch_anchor_ts": "",
@@ -132,29 +132,29 @@
               "leg_low": 47971.89,
               "leg_high": 48370.18,
               "used": false,
-              "touch_alerted": false,
-              "touch_anchor_ts": "",
-              "touch_alert_ts": ""
+              "touch_alerted": true,
+              "touch_anchor_ts": "2027-01-01 21:50:00",
+              "touch_alert_ts": "2027-01-01 22:26:17"
             }
           ],
           "move_seq": {
-            "S": 20,
+            "S": 21,
             "D": 15
           }
         },
         "1m": {
           "sl_pct": 0.0009,
-          "last_checked_ts": "2027-01-01 22:23:00",
+          "last_checked_ts": "2027-01-01 22:26:00",
           "leg_state": {
-            "active_dir": 1,
-            "first_open": 47777.14,
-            "last_same_close": 47889.97,
-            "ext_body": 47889.97,
-            "ext_body_ts": "2027-01-01 22:22:00",
-            "ext_wick": 47916.17,
-            "start_ts": "2027-01-01 22:17:00",
-            "end_ts": "2027-01-01 22:22:00",
-            "bars": 6
+            "active_dir": -1,
+            "first_open": 47889.97,
+            "last_same_close": 47760.61,
+            "ext_body": 47760.61,
+            "ext_body_ts": "2027-01-01 22:26:00",
+            "ext_wick": 47744.11,
+            "start_ts": "2027-01-01 22:22:00",
+            "end_ts": "2027-01-01 22:26:00",
+            "bars": 1
           },
           "supply_moves": [
             {
