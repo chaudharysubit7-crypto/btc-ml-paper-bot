@@ -13,23 +13,23 @@
     "BTC/USD": {
       "last_feed": "Coinbase:BTC-USD",
       "is_connected": true,
-      "last_price": 46686.27,
+      "last_price": 46685.29,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
         "5m": {
           "sl_pct": 0.0018,
-          "last_checked_ts": "2027-01-02 14:05:00",
+          "last_checked_ts": "2027-01-02 14:15:00",
           "leg_state": {
-            "active_dir": 1,
-            "first_open": 46606.86,
-            "last_same_close": 46844.14,
-            "ext_body": 46844.14,
-            "ext_body_ts": "2027-01-02 14:05:00",
-            "ext_wick": 46863.13,
+            "active_dir": -1,
+            "first_open": 46844.14,
+            "last_same_close": 46648.37,
+            "ext_body": 46648.37,
+            "ext_body_ts": "2027-01-02 14:10:00",
+            "ext_wick": 46572.15,
             "start_ts": "2027-01-02 14:05:00",
-            "end_ts": "2027-01-02 14:05:00",
-            "bars": 1
+            "end_ts": "2027-01-02 14:10:00",
+            "bars": 2
           },
           "supply_moves": [
             {
@@ -144,17 +144,17 @@
         },
         "1m": {
           "sl_pct": 0.0009,
-          "last_checked_ts": "2027-01-02 14:11:00",
+          "last_checked_ts": "2027-01-02 14:21:00",
           "leg_state": {
             "active_dir": 1,
-            "first_open": 46587.74,
-            "last_same_close": 46711.91,
-            "ext_body": 46711.92,
-            "ext_body_ts": "2027-01-02 14:11:00",
-            "ext_wick": 46740.0,
-            "start_ts": "2027-01-02 14:09:00",
-            "end_ts": "2027-01-02 14:10:00",
-            "bars": 2
+            "first_open": 46598.9,
+            "last_same_close": 46680.38,
+            "ext_body": 46680.38,
+            "ext_body_ts": "2027-01-02 14:19:00",
+            "ext_wick": 46698.05,
+            "start_ts": "2027-01-02 14:16:00",
+            "end_ts": "2027-01-02 14:18:00",
+            "bars": 4
           },
           "supply_moves": [
             {
