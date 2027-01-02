@@ -13,23 +13,23 @@
     "BTC/USD": {
       "last_feed": "Coinbase:BTC-USD",
       "is_connected": true,
-      "last_price": 47108.74,
+      "last_price": 47210.27,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
         "5m": {
           "sl_pct": 0.0018,
-          "last_checked_ts": "2027-01-02 01:25:00",
+          "last_checked_ts": "2027-01-02 01:30:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 46513.32,
             "last_same_close": 46989.26,
-            "ext_body": 46989.26,
-            "ext_body_ts": "2027-01-02 01:05:00",
-            "ext_wick": 47003.33,
+            "ext_body": 47075.24,
+            "ext_body_ts": "2027-01-02 01:30:00",
+            "ext_wick": 47085.93,
             "start_ts": "2027-01-02 00:25:00",
             "end_ts": "2027-01-02 01:05:00",
-            "bars": 9
+            "bars": 10
           },
           "supply_moves": [
             {
@@ -144,17 +144,17 @@
         },
         "1m": {
           "sl_pct": 0.0008,
-          "last_checked_ts": "2027-01-02 01:33:00",
+          "last_checked_ts": "2027-01-02 01:38:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 46879.45,
-            "last_same_close": 47107.98,
-            "ext_body": 47107.98,
-            "ext_body_ts": "2027-01-02 01:33:00",
-            "ext_wick": 47118.42,
+            "last_same_close": 47219.03,
+            "ext_body": 47219.03,
+            "ext_body_ts": "2027-01-02 01:38:00",
+            "ext_wick": 47234.01,
             "start_ts": "2027-01-02 01:17:00",
-            "end_ts": "2027-01-02 01:33:00",
-            "bars": 9
+            "end_ts": "2027-01-02 01:38:00",
+            "bars": 14
           },
           "supply_moves": [
             {
@@ -223,9 +223,9 @@
               "leg_low": 46353.59,
               "leg_high": 46700.68,
               "used": false,
-              "touch_alerted": false,
-              "touch_anchor_ts": "",
-              "touch_alert_ts": ""
+              "touch_alerted": true,
+              "touch_anchor_ts": "2027-01-02 01:17:00",
+              "touch_alert_ts": "2027-01-02 01:39:25"
             },
             {
               "id": "D62",
