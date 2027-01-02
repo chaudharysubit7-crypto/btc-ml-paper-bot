@@ -1,11 +1,11 @@
 {
-  "capital": 200.0,
+  "capital": 195.0,
   "daily_pnl": {
     "2026-12-29": 10.0,
     "2026-12-30": 5.0,
     "2026-12-31": -5.0,
     "2027-01-01": -15.0,
-    "2027-01-02": 5.0
+    "2027-01-02": 0.0
   },
   "last_report_date": "2027-01-02",
   "capital_alert_sent": false,
@@ -13,23 +13,23 @@
     "BTC/USD": {
       "last_feed": "Coinbase:BTC-USD",
       "is_connected": true,
-      "last_price": 46515.22,
+      "last_price": 46608.44,
       "last_trend": "BEAR",
       "last_td_fetch_epoch": 0.0,
       "timeframes": {
         "5m": {
           "sl_pct": 0.0018,
-          "last_checked_ts": "2027-01-02 00:20:00",
+          "last_checked_ts": "2027-01-02 00:25:00",
           "leg_state": {
             "active_dir": -1,
             "first_open": 47361.13,
             "last_same_close": 46844.68,
-            "ext_body": 46844.68,
-            "ext_body_ts": "2027-01-02 00:20:00",
-            "ext_wick": 46650.5,
+            "ext_body": 46513.32,
+            "ext_body_ts": "2027-01-02 00:25:00",
+            "ext_wick": 46346.14,
             "start_ts": "2027-01-01 23:50:00",
             "end_ts": "2027-01-02 00:20:00",
-            "bars": 3
+            "bars": 4
           },
           "supply_moves": [
             {
@@ -144,17 +144,17 @@
         },
         "1m": {
           "sl_pct": 0.0008,
-          "last_checked_ts": "2027-01-02 00:28:00",
+          "last_checked_ts": "2027-01-02 00:33:00",
           "leg_state": {
             "active_dir": 1,
             "first_open": 46353.59,
-            "last_same_close": 46688.53,
-            "ext_body": 46688.53,
-            "ext_body_ts": "2027-01-02 00:28:00",
-            "ext_wick": 46705.8,
+            "last_same_close": 46700.68,
+            "ext_body": 46700.68,
+            "ext_body_ts": "2027-01-02 00:33:00",
+            "ext_wick": 46758.92,
             "start_ts": "2027-01-02 00:26:00",
-            "end_ts": "2027-01-02 00:28:00",
-            "bars": 2
+            "end_ts": "2027-01-02 00:33:00",
+            "bars": 7
           },
           "supply_moves": [
             {
@@ -256,7 +256,7 @@
               "height": 349.99,
               "leg_low": 46674.81,
               "leg_high": 47024.8,
-              "used": false,
+              "used": true,
               "touch_alerted": true,
               "touch_anchor_ts": "2027-01-02 00:26:00",
               "touch_alert_ts": "2027-01-02 00:29:44"
